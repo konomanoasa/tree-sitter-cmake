@@ -1,0 +1,397 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createParser } from "./support/parser.js";
+
+test("a missing call close at EOF retains the arguments and marks the insertion point", () => {
+  const parser = createParser();
+  const source = 'message(STATUS\n"ok"';
+  const call = parser.parse(source).rootNode.namedChild(0);
+  assert.ok(call);
+  assert.equal(call.type, "command_invocation");
+  assert.deepEqual(
+    call.childrenForFieldName("argument").map((n) => n.text),
+    ["STATUS", '"ok"'],
+  );
+  const issue = call.childForFieldName("issue");
+  assert.ok(issue);
+  assert.equal(
+    issue.toString(),
+    "(syntax_issue (incomplete_syntax (missing_closing_parenthesis)))",
+  );
+  assert.deepEqual(
+    [issue.startIndex, issue.endIndex],
+    [source.length, source.length],
+  );
+  const complete = parser.parse(`${source})`).rootNode;
+  assert.equal(complete.hasError, false);
+  assert.equal(complete.descendantsOfType("syntax_issue").length, 0);
+});
+
+test("an escaped lone CR stays in a legacy argument and CRLF starts a separate quoted argument", () => {
+  const parser = createParser();
+  for (const { source, expected } of [
+    { source: 'p(k"a\\\rb"z)', expected: ['k"a\\\rb"z'] },
+    { source: 'p(k"a\\\r\nb"z)', expected: ["k", '"a\\\r\nb"', "z"] },
+  ]) {
+    const root = parser.parse(source).rootNode;
+    assert.equal(root.hasError, false);
+    assert.equal(root.descendantsOfType("syntax_issue").length, 0);
+    const call = root.firstNamedChild;
+    assert.ok(call);
+    assert.deepEqual(
+      call.childrenForFieldName("argument").map((n) => n.text),
+      expected,
+    );
+  }
+});
+
+test("a legacy quote interrupts all nested references with one issue on the delimiter", () => {
+  const parser = createParser();
+  for (const { source, side, start, refs } of [
+    {
+      source: 'p(\x24{\x24{x"q"}})',
+      side: "open",
+      start: 7,
+      refs: ["\x24{\x24{x", "\x24{x"],
+    },
+    {
+      source: 'p(a"$ENV{\x24{n"x}})',
+      side: "close",
+      start: 12,
+      refs: ["$ENV{\x24{n", "\x24{n"],
+    },
+  ]) {
+    const root = parser.parse(source).rootNode;
+    assert.equal(root.hasError, false);
+    assert.deepEqual(
+      root.descendantsOfType("variable_reference").map((n) => n.text),
+      refs,
+    );
+    assert.equal(root.descendantsOfType("syntax_issue").length, 1);
+    const [legacy] = root.descendantsOfType("legacy_quoted");
+    assert.equal(legacy.childForFieldName(side), null);
+    const issue = legacy.childForFieldName("issue");
+    assert.ok(issue);
+    assert.deepEqual([issue.startIndex, issue.endIndex], [start, start + 1]);
+    const reason = issue.firstNamedChild?.firstNamedChild;
+    assert.equal(reason?.type, "invalid_variable_character");
+    assert.equal(reason.childForFieldName(side)?.text, '"');
+  }
+});
+
+test("quoted name newlines separate contiguous invalid characters and a lone CR remains invalid", () => {
+  const parser = createParser();
+  const source = 'p("\x24{a@\r\n:éb\r@c}" \x24{x@é:y})';
+  const root = parser.parse(source).rootNode;
+  assert.equal(root.hasError, false);
+  assert.deepEqual(
+    root.descendantsOfType("variable_name").map((n) => n.text),
+    ["a", "\r\n", "b", "c", "x", "y"],
+  );
+  assert.deepEqual(
+    root
+      .descendantsOfType("syntax_issue")
+      .map((n) => [n.firstNamedChild?.firstNamedChild?.type, n.text]),
+    [
+      ["invalid_variable_character", "@"],
+      ["invalid_variable_character", ":é"],
+      ["invalid_variable_character", "\r@"],
+      ["invalid_variable_character", "@é:"],
+    ],
+  );
+});
+
+test("legacy words retain their NUL-terminated expansion and their original lexical extent", () => {
+  const parser = createParser();
+  for (const { source, args, reasons } of [
+    { source: 'p(a\0"q y"\\k z)', args: ['a\0"q y"\\k', "z"], reasons: [] },
+    {
+      source: 'p(k"b\0\x24{open" z)',
+      args: ['k"b\0\x24{open"', "z"],
+      reasons: [],
+    },
+    {
+      source: "p(x$(V)\0$(N) \x24{v})",
+      args: ["x$(V)\0$(N)", "\x24{v}"],
+      reasons: [],
+    },
+    {
+      source: 'p(k"\x24{v\0}")',
+      args: ['k"\x24{v\0}"'],
+      reasons: ["missing_reference_close"],
+    },
+    {
+      source: "p(a\\\0$(V))",
+      args: ["a\\\0$(V)"],
+      reasons: ["incomplete_escape"],
+    },
+    {
+      source: 'p(a\0 "q" b\0$(n) c\0)',
+      args: ["a\0", '"q"', "b\0$(n)", "c\0"],
+      reasons: ["unexpected_nul", "unexpected_nul"],
+    },
+  ]) {
+    const root = parser.parse(source).rootNode;
+    assert.equal(root.hasError, false);
+    const call = root.firstNamedChild;
+    assert.ok(call);
+    assert.deepEqual(
+      call.childrenForFieldName("argument").map((n) => n.text),
+      args,
+      source,
+    );
+    assert.deepEqual(
+      root
+        .descendantsOfType("syntax_issue")
+        .map((n) => n.firstNamedChild?.firstNamedChild?.type),
+      reasons,
+      source,
+    );
+  }
+});
+
+test("make-style tokens inside unquoted reference names retain the argument and diagnose their parentheses", () => {
+  const root = createParser().parse(
+    "p(\x24{a$(v):b} \x24{$()} \x24{a$(v)}\0z)",
+  ).rootNode;
+  const call = root.firstNamedChild;
+  assert.ok(call);
+  assert.deepEqual(
+    call.childrenForFieldName("argument").map((arg) => arg.text),
+    ["\x24{a$(v):b}", "\x24{$()}", "\x24{a$(v)}\0z"],
+  );
+  assert.deepEqual(
+    root
+      .descendantsOfType("syntax_issue")
+      .map((n) => [n.firstNamedChild?.firstNamedChild?.type, n.text]),
+    [
+      ["invalid_variable_character", "("],
+      ["invalid_variable_character", "):"],
+      ["invalid_variable_character", "()"],
+      ["invalid_variable_character", "("],
+      ["invalid_variable_character", ")"],
+    ],
+  );
+  assert.equal(root.hasError, false);
+});
+
+test("escaped multibyte characters retain their source range when rejected in variable names", () => {
+  const root = createParser().parse(
+    'p(\\é "\\界" \x24{a\\éb} "$ENV{\\界:@}" k"$CACHE{\\😀}")',
+  ).rootNode;
+  assert.equal(root.hasError, false);
+  assert.deepEqual(
+    root.descendantsOfType("escape_identity").map((n) => n.text),
+    ["\\é", "\\界"],
+  );
+  assert.deepEqual(
+    root.descendantsOfType("escape_prefix").map((n) => n.text),
+    ["\\", "\\", "\\"],
+  );
+  assert.deepEqual(
+    root
+      .descendantsOfType("syntax_issue")
+      .map((n) => [n.firstNamedChild?.firstNamedChild?.type, n.text]),
+    [
+      ["invalid_variable_character", "é"],
+      ["invalid_variable_character", "界:@"],
+      ["invalid_variable_character", "😀"],
+    ],
+  );
+});
+
+test("EOF distinguishes repairable legacy prefixes and CRLF from terminated errors", () => {
+  for (const { source, suffix, issues, remaining } of [
+    {
+      source: "p(a\0\\q\x24{a@}$BAD{x}",
+      suffix: "$(v))",
+      issues: [
+        "unexpected_nul",
+        "invalid_escape",
+        "invalid_variable_character",
+        "unsupported_reference",
+        "missing_closing_parenthesis",
+      ],
+      remaining: [],
+    },
+    {
+      source: 'p(a"q\0\\q',
+      suffix: '")',
+      issues: [
+        "unexpected_nul",
+        "invalid_escape",
+        "missing_closing_quote",
+        "missing_closing_parenthesis",
+      ],
+      remaining: [],
+    },
+    {
+      source: 'p(a\0\x24{x"q',
+      suffix: '")',
+      issues: [
+        "unexpected_nul",
+        "missing_reference_close",
+        "missing_closing_quote",
+        "missing_closing_parenthesis",
+      ],
+      remaining: [],
+    },
+    {
+      source: "p(a\0\0x\0$(n",
+      suffix: "))",
+      issues: [
+        "unexpected_nul",
+        "unexpected_nul",
+        "missing_closing_parenthesis",
+        "missing_closing_parenthesis",
+      ],
+      remaining: [],
+    },
+    {
+      source: 'p("\x24{a\r',
+      suffix: '\n}")',
+      issues: [
+        "invalid_variable_character",
+        "missing_reference_close",
+        "missing_closing_quote",
+        "missing_closing_parenthesis",
+      ],
+      remaining: [],
+    },
+    {
+      source: "p(\x24{a\x24{$(n",
+      suffix: ")}})",
+      issues: [
+        "missing_reference_close",
+        "missing_reference_close",
+        "missing_closing_parenthesis",
+        "missing_closing_parenthesis",
+      ],
+      remaining: ["invalid_variable_character", "invalid_variable_character"],
+    },
+  ]) {
+    const parser = createParser();
+    const root = parser.parse(source).rootNode;
+    assert.equal(root.hasError, false);
+    assert.deepEqual(
+      root
+        .descendantsOfType("syntax_issue")
+        .map((node) => [
+          node.firstNamedChild?.type,
+          node.firstNamedChild?.firstNamedChild?.type,
+        ]),
+      issues.map((reason) => ["incomplete_syntax", reason]),
+      source,
+    );
+    const repaired = parser.parse(source + suffix).rootNode;
+    assert.equal(repaired.hasError, false);
+    assert.deepEqual(
+      repaired
+        .descendantsOfType("syntax_issue")
+        .map((node) => node.firstNamedChild?.firstNamedChild?.type),
+      remaining,
+      source,
+    );
+  }
+
+  for (const source of [
+    "p(a\0\\q )",
+    "p(a\0$(n-",
+    'p("\0\\q',
+    'p(a"q\0#',
+    'p("\x24{a\rb}")',
+    "p(\x24{a$(n-",
+  ]) {
+    const root = createParser().parse(source).rootNode;
+    assert.equal(root.hasError, false);
+    assert.equal(
+      root.firstNamedChild?.descendantsOfType("syntax_issue")[0]
+        ?.firstNamedChild?.type,
+      "invalid_syntax",
+      source,
+    );
+  }
+
+  for (const [source, outcome] of [
+    ['if"\0', "incomplete_syntax"],
+    ['if"\0\n', "invalid_syntax"],
+    ['if "\0', "invalid_syntax"],
+  ]) {
+    const root = createParser().parse(source).rootNode;
+    assert.equal(root.hasError, false);
+    assert.equal(
+      root.descendantsOfType("unexpected_nul")[0]?.parent?.type,
+      outcome,
+      source,
+    );
+  }
+});
+
+test("an unexpected word keeps embedded NULs and never promotes its identifier fragments to calls", () => {
+  for (const { word, nuls } of [
+    { word: 'x\0"q y"', nuls: [] },
+    { word: "\0$(v)", nuls: [] },
+    { word: "x\0y", nuls: [1] },
+    { word: "\0x", nuls: [0] },
+  ]) {
+    const root = createParser().parse(`${word}\np()`).rootNode;
+    assert.equal(root.hasError, false);
+    assert.deepEqual(
+      root.descendantsOfType("command_invocation").map((node) => node.text),
+      ["p()"],
+    );
+    assert.deepEqual(
+      root
+        .descendantsOfType("unexpected_command_token")
+        .map((node) => node.text),
+      [word],
+    );
+    assert.deepEqual(
+      root.descendantsOfType("unexpected_nul").map((node) => node.startIndex),
+      nuls,
+    );
+  }
+});
+
+test("an incomplete escape after an identifier preserves the command name", () => {
+  for (const tail of ["\\", "\\\n", "\\\r\n"]) {
+    const root = createParser().parse(`if${tail}`).rootNode;
+    assert.equal(root.hasError, false);
+    assert.deepEqual(
+      root.descendantsOfType("identifier").map((node) => node.text),
+      ["if"],
+    );
+    assert.deepEqual(
+      root
+        .descendantsOfType("missing_opening_parenthesis")
+        .map((node) => node.startIndex),
+      [2],
+    );
+  }
+});
+
+test("a missing opening parenthesis follows a lone CR and precedes CRLF", () => {
+  for (const { source, position } of [
+    { source: "p\r\nq()", position: 1 },
+    { source: "p \r\nq()", position: 2 },
+    { source: "p\r\r\nq()", position: 2 },
+    { source: "p\r\t\nq()", position: 3 },
+    { source: "p\r", position: 2 },
+  ]) {
+    const root = createParser().parse(source).rootNode;
+    assert.equal(root.hasError, false);
+    const label = JSON.stringify(source);
+    assert.deepEqual(
+      root
+        .descendantsOfType("syntax_issue")
+        .map((node) => [
+          node.firstNamedChild?.firstNamedChild?.type,
+          node.startIndex,
+          node.endIndex,
+        ]),
+      [["missing_opening_parenthesis", position, position]],
+      label,
+    );
+    assert.equal(root.firstNamedChild?.endIndex, position, label);
+  }
+});

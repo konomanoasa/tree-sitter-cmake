@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createTreeSitter } from "../scripts/tree-sitter.js";
+import { createParser } from "./support/parser.js";
+
+test("invalid UTF-8 retains its byte range and independent syntax issues", () => {
+  const runner = createTreeSitter();
+  try {
+    const path = join(runner.directory, "CMakeLists.txt");
+    for (const [prefix, suffix, otherReason] of [
+      ['p("日', '本")'],
+      ["p(a", "z)"],
+      ["p([=[a", "z]=])"],
+      ["#[[a", "z]]"],
+      ["p([[x]]", ")", "(missing_argument_separator [0, 7] - [0, 7]"],
+      ["p(#[[c]]", "a)", "(missing_argument_separator [0, 8] - [0, 8]"],
+      ["p([[x]] ", ")"],
+      ["#a", "z\np()"],
+      ["p(${a", "z})"],
+      ['p("\\', 'z")'],
+      ['p(k"a\0\\', 'z")'],
+      ["", "\np()"],
+      ["a", "b\np()", "(unexpected_command_token [0, 0] - [0, 4]"],
+      ["", "xyz\np()", "(unexpected_command_token [0, 0] - [0, 5]"],
+    ]) {
+      writeFileSync(
+        path,
+        Buffer.concat([
+          Buffer.from(prefix),
+          Buffer.from([0xff, 0xfe]),
+          Buffer.from(suffix),
+        ]),
+      );
+      const result = runner.run([
+        "parse",
+        "--encoding",
+        "utf8",
+        "--scope",
+        "source.cmake",
+        "--config-path",
+        runner.configPath,
+        path,
+      ]);
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr + result.stdout);
+      const col = Buffer.byteLength(prefix);
+      assert.ok(
+        result.stdout.includes(
+          `(invalid_encoding [0, ${col}] - [0, ${col + 2}]`,
+        ),
+        result.stdout,
+      );
+      assert.equal(
+        result.stdout.match(/\(syntax_issue /g)?.length,
+        otherReason ? 2 : 1,
+        result.stdout,
+      );
+      if (otherReason)
+        assert.ok(result.stdout.includes(otherReason), result.stdout);
+    }
+  } finally {
+    runner.close();
+  }
+});
+
+test("a lone surrogate is separate from the text, name or backslash before it", () => {
+  const parser = createParser();
+  for (const [prefix, suffix, type] of [
+    ["p(é", "é)", "argument_text"],
+    ['p("é', 'é")', "argument_text"],
+    ['p(x"é', 'é")', "argument_text"],
+    ["é", "é", "argument_text"],
+    ["p(\\", "é)", "escape_prefix"],
+    ["p(\x24{é", "é})", "invalid_variable_character"],
+    ["p([[é", "é]])", "bracket_content"],
+    ["#é", "é", "comment_text"],
+  ]) {
+    const root = parser.parse(`${prefix}\ud800${suffix}`).rootNode;
+    assert.equal(root.hasError, false, root.toString());
+    const start = prefix.length;
+    assert.deepEqual(
+      root
+        .descendantsOfType("invalid_encoding")
+        .map((n) => [n.startIndex, n.endIndex]),
+      [[start, start + 1]],
+      prefix,
+    );
+    const before = root.descendantForIndex(start - 1, start);
+    assert.deepEqual([before.type, before.endIndex], [type, start], prefix);
+  }
+});
+
+test("NUL is retained in line comments and localized in arguments and bracket comments", () => {
+  const parser = createParser();
+  for (const [source, expected] of [
+    ["#a\0b\np()", []],
+    ["p()\0q()", [3]],
+    ['p("a\0b")', [4]],
+    ["p(a\0b)", [3]],
+    ["p([[a\0b]])", [5]],
+    ["#[[a\0b]]", [4]],
+  ]) {
+    const root = parser.parse(String(source)).rootNode;
+    assert.equal(root.hasError, false, root.toString());
+    assert.deepEqual(
+      root.descendantsOfType("unexpected_nul").map((n) => n.startIndex),
+      expected,
+    );
+  }
+});
+
+test("BOM, CRLF and a lone CR preserve argument and line boundaries", () => {
+  const parser = createParser();
+  const src = '\ufeffp(\r\n"日本"\rz) #tail\r\nq()';
+  const root = parser.parse(src).rootNode;
+  assert.equal(root.hasError, false);
+  const [first, second] = root.descendantsOfType("command_invocation");
+  assert.deepEqual([first.startIndex, first.endIndex], [1, src.indexOf(" #")]);
+  assert.deepEqual(
+    first
+      .childrenForFieldName("argument")
+      .map((node) => [node.text, node.startPosition]),
+    [
+      ['"日本"', { row: 1, column: 0 }],
+      ["z", { row: 1, column: 5 }],
+    ],
+  );
+  assert.deepEqual(second.startPosition, { row: 2, column: 0 });
+  assert.deepEqual(
+    root.descendantsOfType("line_comment").map((n) => n.text),
+    ["#tail"],
+  );
+  assert.equal(root.descendantsOfType("syntax_issue").length, 0);
+});
+
+test("field lookup returns only direct children across aliased calls, references and issues", () => {
+  const parser = createParser();
+  const fields = [
+    "open",
+    "close",
+    "name",
+    "argument",
+    "issue",
+    "body",
+    "branch",
+  ];
+  for (const source of [
+    "if(x)\nelseif(y)\nelse()\nelse(z)\nendif()",
+    "while(x)\nif(y)\nendwhile()\nendblock()",
+    "if(unterminated",
+    'p("\x24{a@}" \x24{\x24{x@}b:} k"\x24{n}" )',
+    'p(\x24{a"b"c} a"\x24{n"x})',
+    "p(\x24{a\0\\q",
+  ]) {
+    const root = parser.parse(source).rootNode;
+    assert.equal(root.hasError, false);
+    const nodes = [root];
+    for (const node of nodes) {
+      const children = node.children;
+      nodes.push(...children);
+      for (const name of fields) {
+        const direct = children.filter(
+          (_, index) => node.fieldNameForChild(index) === name,
+        );
+        const label = [source, node.type, name].join(" ");
+        assert.equal(node.childForFieldName(name)?.id, direct[0]?.id, label);
+        assert.deepEqual(
+          node.childrenForFieldName(name).map((c) => c.id),
+          direct.map((c) => c.id),
+          label,
+        );
+      }
+    }
+  }
+});

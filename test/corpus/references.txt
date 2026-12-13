@@ -1,0 +1,135 @@
+==================
+Nested references and literal brackets preserve their original contexts
+==================
+
+p("${outer_${inner}}" $ENV{name} $CACHE{name} [=[${inner}]=])
+
+---
+
+(source_file
+  (command_invocation
+    name: (identifier)
+    argument: (quoted_argument
+      (variable_reference
+        name: (variable_name)
+        name: (variable_reference
+          name: (variable_name))))
+    argument: (unquoted_argument
+      (variable_reference
+        name: (variable_name)))
+    argument: (unquoted_argument
+      (variable_reference
+        name: (variable_name)))
+    argument: (bracket_argument
+      open: (bracket_open)
+      (bracket_content)
+      close: (bracket_close))))
+
+==================
+Reference recovery stops at the containing argument
+==================
+
+p("${open" ${bad@name} $TYPE{val})
+
+---
+
+(source_file
+  (command_invocation
+    name: (identifier)
+    argument: (quoted_argument
+      (variable_reference
+        name: (variable_name)
+        issue: (syntax_issue
+          (invalid_syntax
+            (missing_reference_close)))))
+    argument: (unquoted_argument
+      (variable_reference
+        name: (variable_name)
+        issue: (syntax_issue
+          (invalid_syntax
+            (invalid_variable_character)))
+        name: (variable_name)))
+    argument: (unquoted_argument
+      (variable_reference
+        issue: (syntax_issue
+          (invalid_syntax
+            (unsupported_reference)))
+        name: (variable_name)))))
+
+==================
+Legacy delimiters interrupt references without splitting the argument
+==================
+
+p(${a"b"c} a"${n"x} tail)
+
+---
+
+(source_file
+  (command_invocation
+    name: (identifier)
+    argument: (unquoted_argument
+      (variable_reference
+        name: (variable_name))
+      (legacy_quoted
+        issue: (syntax_issue
+          (invalid_syntax
+            (invalid_variable_character)))
+        (argument_text))
+      (argument_text))
+    argument: (unquoted_argument
+      (argument_text)
+      (legacy_quoted
+        (variable_reference
+          name: (variable_name))
+        issue: (syntax_issue
+          (invalid_syntax
+            (invalid_variable_character))))
+      (argument_text))
+    argument: (unquoted_argument
+      (argument_text))))
+
+==================
+Continued openers retain their reference kinds and the source fragments
+==================
+
+p("$\
+{x_$E\
+NV{n}}$CA\
+CHE{c}$BA\
+D{q}")
+
+---
+
+(source_file
+  (command_invocation
+    name: (identifier)
+    argument: (quoted_argument
+      (variable_reference
+        open: (continued_variable_open
+          (reference_open_fragment)
+          (quoted_continuation)
+          (reference_open_fragment))
+        name: (variable_name)
+        name: (variable_reference
+          open: (continued_environment_open
+            (reference_open_fragment)
+            (quoted_continuation)
+            (reference_open_fragment)
+            (reference_open_fragment))
+          name: (variable_name)))
+      (variable_reference
+        open: (continued_cache_open
+          (reference_open_fragment)
+          (quoted_continuation)
+          (reference_open_fragment)
+          (reference_open_fragment))
+        name: (variable_name))
+      (variable_reference
+        issue: (syntax_issue
+          (invalid_syntax
+            (unsupported_reference
+              (reference_open_fragment)
+              (quoted_continuation)
+              (reference_open_fragment)
+              (reference_open_fragment))))
+        name: (variable_name)))))

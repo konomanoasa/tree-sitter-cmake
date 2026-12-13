@@ -1,0 +1,28 @@
+==================
+Escapes and quoted line continuation retain distinct spellings
+==================
+
+p(a\ b "\n\;a\
+b\q")
+
+---
+
+(source_file
+  (command_invocation
+    name: (identifier)
+    argument: (unquoted_argument
+      (argument_text)
+      (escape_sequence
+        (escape_identity))
+      (argument_text))
+    argument: (quoted_argument
+      (escape_sequence
+        (escape_encoded))
+      (escape_sequence
+        (escape_semicolon))
+      (argument_text)
+      (quoted_continuation)
+      (argument_text)
+      issue: (syntax_issue
+        (invalid_syntax
+          (invalid_escape))))))

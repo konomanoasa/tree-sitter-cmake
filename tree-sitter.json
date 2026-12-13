@@ -1,0 +1,33 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "cmake",
+      "title": "CMake",
+      "scope": "source.cmake",
+      "path": ".",
+      "file-types": ["CMakeLists.txt"],
+      "highlights": "queries/highlights.scm",
+      "external-files": [
+        "src/tokens.h",
+        "tokens.json"
+      ]
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "description": "Tree-sitter grammar for CMake.",
+    "license": "MIT",
+    "links": {
+      "repository": "https://github.com/konomanoasa/tree-sitter-cmake"
+    }
+  },
+  "bindings": {
+    "c": false,
+    "go": false,
+    "node": true,
+    "python": true,
+    "rust": true,
+    "swift": false
+  }
+}

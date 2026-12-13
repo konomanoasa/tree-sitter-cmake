@@ -1,0 +1,121 @@
+==================
+Bracket arguments close only at matching equals counts
+==================
+
+p([=[a]]b]=] (x) -Dopt="two words" $(NAME))
+
+---
+
+(source_file
+  (command_invocation
+    name: (identifier)
+    argument: (bracket_argument
+      open: (bracket_open)
+      (bracket_content)
+      close: (bracket_close))
+    argument: (parenthesized_arguments
+      argument: (unquoted_argument
+        (argument_text)))
+    argument: (unquoted_argument
+      (argument_text)
+      (legacy_quoted
+        (argument_text)))
+    argument: (unquoted_argument
+      (argument_text))))
+
+==================
+An adjacent argument after a bracket comment retains both ranges
+==================
+
+p(x#[[c]]y)
+
+---
+
+(source_file
+  (command_invocation
+    name: (identifier)
+    argument: (unquoted_argument
+      (argument_text))
+    (bracket_comment
+      open: (bracket_comment_open)
+      (bracket_content)
+      close: (bracket_close))
+    issue: (syntax_issue
+      (invalid_syntax
+        (missing_argument_separator)))
+    argument: (unquoted_argument
+      (argument_text))))
+
+==================
+An unterminated bracket retains its body and the enclosing call
+==================
+
+p([==[a]=]
+p(tail)
+
+---
+
+(source_file
+  (command_invocation
+    name: (identifier)
+    argument: (bracket_argument
+      open: (bracket_open)
+      (bracket_content)
+      issue: (syntax_issue
+        (incomplete_syntax
+          (missing_bracket_close))))
+    issue: (syntax_issue
+      (incomplete_syntax
+        (missing_closing_parenthesis)))))
+
+==================
+A backslash starts an adjacent argument after a bracket
+==================
+
+p([[b]]\;)
+
+---
+
+(source_file
+  (command_invocation
+    name: (identifier)
+    argument: (bracket_argument
+      open: (bracket_open)
+      (bracket_content)
+      close: (bracket_close))
+    issue: (syntax_issue
+      (invalid_syntax
+        (missing_argument_separator)))
+    argument: (unquoted_argument
+      (escape_sequence
+        (escape_semicolon)))))
+
+==================
+An isolated bracket and equals signs split at the end of a word
+==================
+
+p([== [==tail x[= [=="a b" [=="a)b")
+
+---
+
+(source_file
+  (command_invocation
+    name: (identifier)
+    argument: (unquoted_argument
+      (argument_text))
+    argument: (unquoted_argument
+      (argument_text))
+    argument: (unquoted_argument
+      (argument_text))
+    argument: (unquoted_argument
+      (argument_text))
+    argument: (unquoted_argument
+      (argument_text)
+      (legacy_quoted
+        (argument_text)))
+    argument: (unquoted_argument
+      (argument_text))
+    argument: (unquoted_argument
+      (argument_text))
+    argument: (quoted_argument
+      (argument_text))))

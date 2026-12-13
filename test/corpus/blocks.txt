@@ -1,0 +1,168 @@
+==================
+Branches and nested loops retain opening and closing invocations
+==================
+
+If(x)
+foreach(k a)
+while(k)
+f()
+endwhile()
+endforeach()
+elseif(y)
+else()
+g()
+EnDiF()
+
+---
+
+(source_file
+  (if_block
+    open: (command_invocation
+      name: (identifier)
+      argument: (unquoted_argument
+        (argument_text)))
+    body: (foreach_block
+      open: (command_invocation
+        name: (identifier)
+        argument: (unquoted_argument
+          (argument_text))
+        argument: (unquoted_argument
+          (argument_text)))
+      body: (while_block
+        open: (command_invocation
+          name: (identifier)
+          argument: (unquoted_argument
+            (argument_text)))
+        body: (command_invocation
+          name: (identifier))
+        close: (command_invocation
+          name: (identifier)))
+      close: (command_invocation
+        name: (identifier)))
+    branch: (elseif_clause
+      open: (command_invocation
+        name: (identifier)
+        argument: (unquoted_argument
+          (argument_text))))
+    branch: (else_clause
+      open: (command_invocation
+        name: (identifier))
+      body: (command_invocation
+        name: (identifier)))
+    close: (command_invocation
+      name: (identifier))))
+
+==================
+An outer closing command ends an incomplete inner loop
+==================
+
+if(x)
+while(y)
+endif()
+
+---
+
+(source_file
+  (if_block
+    open: (command_invocation
+      name: (identifier)
+      argument: (unquoted_argument
+        (argument_text)))
+    body: (while_block
+      open: (command_invocation
+        name: (identifier)
+        argument: (unquoted_argument
+          (argument_text)))
+      issue: (syntax_issue
+        (invalid_syntax
+          (missing_endwhile))))
+    close: (command_invocation
+      name: (identifier))))
+
+==================
+An unexpected end retains its call inside a matched definition
+==================
+
+function(f)
+endif(x)
+endfunction()
+
+---
+
+(source_file
+  (function_definition
+    open: (command_invocation
+      name: (identifier)
+      argument: (unquoted_argument
+        (argument_text)))
+    issue: (syntax_issue
+      (invalid_syntax
+        (unexpected_block_command
+          (command_invocation
+            name: (identifier)
+            argument: (unquoted_argument
+              (argument_text))))))
+    close: (command_invocation
+      name: (identifier))))
+
+==================
+A second else stays inside the existing clause
+==================
+
+if(x)
+else()
+else()
+endif()
+
+---
+
+(source_file
+  (if_block
+    open: (command_invocation
+      name: (identifier)
+      argument: (unquoted_argument
+        (argument_text)))
+    branch: (else_clause
+      open: (command_invocation
+        name: (identifier))
+      issue: (syntax_issue
+        (invalid_syntax
+          (branch_after_else
+            (command_invocation
+              name: (identifier))))))
+    close: (command_invocation
+      name: (identifier))))
+
+==================
+Unclosed definitions retain their distinct owners at EOF
+==================
+
+block()
+function(f)
+macro(m)
+
+---
+
+(source_file
+  (block
+    open: (command_invocation
+      name: (identifier))
+    body: (function_definition
+      open: (command_invocation
+        name: (identifier)
+        argument: (unquoted_argument
+          (argument_text)))
+      body: (macro_definition
+        open: (command_invocation
+          name: (identifier)
+          argument: (unquoted_argument
+            (argument_text)))
+        issue: (syntax_issue
+          (incomplete_syntax
+            (missing_endmacro))))
+      issue: (syntax_issue
+        (incomplete_syntax
+          (missing_endfunction))))
+    issue: (syntax_issue
+      (incomplete_syntax
+        (missing_endblock)))))
