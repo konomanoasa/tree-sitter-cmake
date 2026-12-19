@@ -23,7 +23,7 @@ npm test
 
 ## Specification
 
-[CMake Language](https://cmake.org/cmake/help/v4.5/manual/cmake-language.7.html)
+[CMake 4.5 language reference](https://cmake.org/cmake/help/v4.5/manual/cmake-language.7.html)
 
 ## License
 

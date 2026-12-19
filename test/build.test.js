@@ -17,7 +17,7 @@ import {
   unpackNpmArchive,
 } from "./support/build.js";
 
-test("npm metadata, bindings and file selection match the cmake grammar", {
+test("npm metadata and bindings match the CMake grammar", {
   skip: !referencePlatform,
 }, () => {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -34,14 +34,24 @@ test("npm metadata, bindings and file selection match the cmake grammar", {
     `git+${configuration.metadata.links.repository}.git`,
   );
   assert.deepEqual(
-    configuration.grammars.map((g) => [g.name, g.scope, g["file-types"]]),
-    [["cmake", "source.cmake", ["CMakeLists.txt"]]],
-  );
-  assert.deepEqual(
     Object.keys(configuration.bindings)
       .filter((k) => configuration.bindings[k])
       .sort(),
     ["node", "python", "rust"],
+  );
+});
+
+test("Grammar names, scopes, paths and file types match the supported languages", () => {
+  assert.deepEqual(
+    configuration.grammars.map(
+      ({ name, scope, path, "file-types": fileTypes }) => [
+        name,
+        scope,
+        path,
+        fileTypes,
+      ],
+    ),
+    [["cmake", "source.cmake", ".", ["CMakeLists.txt"]]],
   );
 });
 
@@ -64,7 +74,7 @@ function assertArchiveGrammars(source, directory) {
     [
       "--input-type=module",
       "--eval",
-      "import { generateParser } from './scripts/tree-sitter.js'; process.exitCode = generateParser(process.argv[1]);",
+      "import { generateParser } from './scripts/tree-sitter.js'; generateParser(process.argv[1]);",
       generated,
     ],
     source,

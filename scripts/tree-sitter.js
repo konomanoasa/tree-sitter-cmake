@@ -3,17 +3,18 @@ import {
   cpSync,
   mkdirSync,
   mkdtempDisposableSync,
-  mkdtempSync,
   readFileSync,
-  rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = resolve(import.meta.dirname, "..");
-const packageName = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
+export const root = resolve(import.meta.dirname, "..");
+export const packageName = JSON.parse(
+  readFileSync(join(root, "package.json"), "utf8"),
+)
   .name.split("/")
   .at(-1);
 const configuration = JSON.parse(
@@ -22,9 +23,33 @@ const configuration = JSON.parse(
 if (
   configuration.grammars.length !== 1 ||
   configuration.grammars[0].name !== "cmake"
-) {
+)
   throw new Error("tree-sitter.json must define only the cmake grammar.");
-}
+export const grammars = configuration.grammars.map((grammar) => {
+  const {
+    name,
+    path,
+    scope,
+    highlights,
+    "external-files": externalFiles,
+  } = grammar;
+  if (
+    ![name, path, scope].every(
+      (value) => typeof value === "string" && value.length > 0,
+    )
+  )
+    throw new Error("Each grammar requires a name, path and scope.");
+  return {
+    name,
+    path,
+    scope,
+    highlights: [].concat(highlights ?? []),
+    externalFiles: externalFiles ?? [],
+  };
+});
+const [grammar] = grammars;
+
+const buildTimeoutMs = 60_000;
 const commandOutputLimitBytes = 256 * 1024 * 1024;
 const fuzzOutputLimitBytes = 16 * 1024 * 1024;
 const fuzzTimeoutMs = 600_000;
@@ -51,16 +76,12 @@ function treeSitterExecutable() {
   }
 }
 
-function copyFiles(paths, destinationRoot) {
-  for (const path of new Set(paths)) {
-    const destination = join(destinationRoot, path);
-    mkdirSync(dirname(destination), { recursive: true });
-    cpSync(join(root, path), destination, { recursive: true });
-  }
-}
-
 function resultStatus(result, command = "Tree-sitter CLI") {
-  if (result.error) throw result.error;
+  if (result.error) {
+    if (command === "Tree-sitter CLI" && result.error.code === "ENOENT")
+      throw new Error(missingCliMessage, { cause: result.error });
+    throw result.error;
+  }
   if (result.signal) {
     process.stderr.write(`${command} terminated by ${result.signal}.\n`);
     return 1;
@@ -68,39 +89,35 @@ function resultStatus(result, command = "Tree-sitter CLI") {
   return result.status ?? 1;
 }
 
-function createTreeSitter() {
-  const directory = mkdtempSync(join(tmpdir(), `${packageName}-`));
-  const cacheDirectory = join(root, "node_modules", ".cache", packageName);
-  const configDirectory = join(directory, "config");
-  const libraryDirectory = join(directory, "lib");
-  const treeSitterConfigDirectory = join(configDirectory, "tree-sitter");
-  const parserDirectory = join(directory, "parsers");
+export function createTreeSitter() {
+  const scratch = mkdtempDisposableSync(join(tmpdir(), `${packageName}-`));
+  const directory = scratch.path;
+  const parsers = join(directory, "parsers");
+  const configPath = join(directory, "config.json");
+  const library = join(directory, "lib");
   try {
-    mkdirSync(cacheDirectory, { recursive: true });
-    mkdirSync(libraryDirectory);
-    mkdirSync(treeSitterConfigDirectory, { recursive: true });
-    copyFiles(
-      ["tree-sitter.json", "tokens.json", "src", "queries"],
-      join(parserDirectory, packageName),
-    );
+    mkdirSync(parsers);
+    mkdirSync(library);
+    symlinkSync(root, join(parsers, packageName), "junction");
     writeFileSync(
-      join(treeSitterConfigDirectory, "config.json"),
-      `${JSON.stringify({ "parser-directories": [parserDirectory] }, null, 2)}\n`,
+      configPath,
+      JSON.stringify({ "parser-directories": [parsers] }),
     );
   } catch (error) {
-    rmSync(directory, { recursive: true, force: true });
+    scratch.remove();
     throw error;
   }
+
   let closed = false;
-  return Object.freeze({
+  function close() {
+    if (!closed) scratch.remove();
+    closed = true;
+  }
+  return {
     directory,
-    configPath: join(treeSitterConfigDirectory, "config.json"),
-    close() {
-      if (!closed) {
-        closed = true;
-        rmSync(directory, { recursive: true, force: true });
-      }
-    },
+    configPath,
+    close,
+    [Symbol.dispose]: close,
     run(args, options = {}) {
       if (closed) throw new Error("Tree-sitter runner is closed.");
       return spawnSync(treeSitterExecutable(), args, {
@@ -115,18 +132,22 @@ function createTreeSitter() {
           ...(process.platform === "darwin"
             ? { CC: process.env.CC ?? "/opt/homebrew/opt/llvm/bin/clang" }
             : {}),
-          APPDATA: configDirectory,
-          LOCALAPPDATA: cacheDirectory,
+          APPDATA: directory,
+          LOCALAPPDATA: directory,
+          XDG_CACHE_HOME: directory,
+          XDG_CONFIG_HOME: directory,
           NO_COLOR: "1",
-          TREE_SITTER_DIR: treeSitterConfigDirectory,
-          TREE_SITTER_LIBDIR: libraryDirectory,
+          TMPDIR: directory,
+          TMP: directory,
+          TEMP: directory,
+          TREE_SITTER_DIR: directory,
+          TREE_SITTER_LIBDIR: library,
           TREE_SITTER_SEED: process.env.TREE_SITTER_SEED ?? "1",
-          XDG_CACHE_HOME: cacheDirectory,
-          XDG_CONFIG_HOME: configDirectory,
+          ...options.env,
         },
       });
     },
-  });
+  };
 }
 
 function tokenName({ name }) {
@@ -172,32 +193,55 @@ function tokenHeader(externals) {
   ].join("\n");
 }
 
-function generateParser(outputRoot = root) {
-  const output = join(outputRoot, "src");
+export function generateParser(outputRoot = root) {
+  using runner = createTreeSitter();
+  const output = join(outputRoot, grammar.path, "src");
   mkdirSync(output, { recursive: true });
-  const status = resultStatus(
-    spawnSync(
-      treeSitterExecutable(),
-      [
-        "generate",
-        join(root, "grammar.js"),
-        "--abi",
-        "latest",
-        "--output",
-        output,
-      ],
-      { cwd: root, windowsHide: true, stdio: "inherit" },
-    ),
+  const result = runner.run(
+    [
+      "generate",
+      join(root, grammar.path, "grammar.js"),
+      "--abi",
+      "latest",
+      "--output",
+      output,
+    ],
+    { stdio: "inherit" },
   );
-  if (status !== 0) return status;
+  if (resultStatus(result) !== 0)
+    throw new Error(`Parser generation failed for ${grammar.name}.`);
   const { externals } = JSON.parse(
     readFileSync(join(output, "grammar.json"), "utf8"),
   );
   writeFileSync(join(output, "tokens.h"), tokenHeader(externals));
-  return 0;
 }
 
-function testCorpus(args) {
+export function buildParser(runner, directory = runner.directory) {
+  const output = join(
+    directory,
+    `${grammar.name}.${process.platform === "win32" ? "dll" : "so"}`,
+  );
+  mkdirSync(directory, { recursive: true });
+  const result = runner.run(
+    ["build", "--output", output, join(root, grammar.path)],
+    {
+      timeout: buildTimeoutMs,
+    },
+  );
+  if (resultStatus(result) !== 0)
+    throw new Error(result.stderr || result.stdout || "Parser build failed.");
+  return output;
+}
+
+function copyFiles(paths, destinationRoot) {
+  for (const path of new Set(paths)) {
+    const destination = join(destinationRoot, path);
+    mkdirSync(dirname(destination), { recursive: true });
+    cpSync(join(root, path), destination, { recursive: true });
+  }
+}
+
+function testCorpus(runner, args) {
   const update = args.some(
     (arg) => arg === "--update" || /^-[dD0rh]*u/.test(arg),
   );
@@ -210,75 +254,56 @@ function testCorpus(args) {
   ) {
     throw new Error("Use tree-sitter test directly to keep debug output.");
   }
-  using scratch = update
-    ? null
-    : mkdtempDisposableSync(join(tmpdir(), `${packageName}-test-`));
-  if (scratch) {
+  const cwd = update ? root : join(runner.directory, "corpus");
+  if (!update) {
     copyFiles(
       [
         "package.json",
-        "grammar.js",
-        "tokens.json",
-        "src",
-        "queries",
+        ...grammars.flatMap(({ path, externalFiles, highlights }) => [
+          join(path, "grammar.js"),
+          join(path, "src"),
+          ...externalFiles,
+          ...highlights,
+        ]),
         "test/corpus",
         "tree-sitter.json",
       ],
-      scratch.path,
+      cwd,
     );
   }
-  const cwd = scratch?.path ?? root;
-  const runner = createTreeSitter();
-  try {
-    return resultStatus(
-      runner.run(["test", ...args], { cwd, stdio: "inherit" }),
-    );
-  } finally {
-    runner.close();
-  }
+  return resultStatus(runner.run(["test", ...args], { cwd, stdio: "inherit" }));
 }
 
 function fuzzParser(runner, args) {
-  const directory = mkdtempSync(join(tmpdir(), `${packageName}-fuzz-`));
-  try {
-    const library = join(
-      directory,
-      process.platform === "win32" ? "cmake.dll" : "cmake.so",
-    );
-    const built = resultStatus(
-      runner.run(["build", root, "--output", library], { stdio: "inherit" }),
-    );
-    if (built !== 0) return built;
-    const result = runner.run(
-      ["fuzz", "--lib-path", library, "--lang-name", "cmake", ...args],
-      {
-        maxBuffer: fuzzOutputLimitBytes,
-        timeout: fuzzTimeoutMs,
-      },
-    );
-    process.stdout.write(result.stdout ?? "");
-    process.stderr.write(result.stderr ?? "");
-    const status = resultStatus(result);
-    if (status !== 0) return status;
-    return /^[1-9][0-9]* .+ corpus tests failed fuzzing$/m.test(
+  const library = buildParser(runner);
+  const result = runner.run(
+    ["fuzz", "--lib-path", library, "--lang-name", grammar.name, ...args],
+    {
+      cwd: process.cwd(),
+      maxBuffer: fuzzOutputLimitBytes,
+      timeout: fuzzTimeoutMs,
+    },
+  );
+  process.stdout.write(result.stdout ?? "");
+  process.stderr.write(result.stderr ?? "");
+  const status = resultStatus(result);
+  if (status !== 0) return status;
+  if (
+    /^[1-9][0-9]* .+ corpus tests failed fuzzing$/m.test(
       result.stdout + result.stderr,
     )
-      ? 1
-      : 0;
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  )
+    return 1;
+  return 0;
 }
 
 function checkQueries() {
   const result = spawnSync("ts_query_ls", ["check", "--format", "queries"], {
     cwd: root,
-    encoding: "utf8",
     timeout: queryTimeoutMs,
     killSignal: "SIGKILL",
+    stdio: "inherit",
   });
-  process.stdout.write(result.stdout ?? "");
-  process.stderr.write(result.stderr ?? "");
   return resultStatus(result, "ts_query_ls");
 }
 
@@ -287,30 +312,23 @@ function main(args) {
   if (
     ["generate-all", "build-all", "check-queries"].includes(command) &&
     rest.length !== 0
-  ) {
+  )
     throw new Error(`Usage: node scripts/tree-sitter.js ${command}`);
+  if (command === "generate-all") {
+    generateParser();
+    return 0;
   }
-  if (command === "generate-all") return generateParser();
   if (command === "check-queries") return checkQueries();
-  if (command === "test-corpus") return testCorpus(rest);
-  const runner = createTreeSitter();
-  try {
-    if (command === "build-all") {
-      mkdirSync(join(root, "parsers"), { recursive: true });
-      const library = join(
-        root,
-        "parsers",
-        process.platform === "win32" ? "cmake.dll" : "cmake.so",
-      );
-      return resultStatus(
-        runner.run(["build", root, "--output", library], { stdio: "inherit" }),
-      );
-    }
-    if (command === "fuzz-all") return fuzzParser(runner, rest);
-    return resultStatus(runner.run(args, { stdio: "inherit" }));
-  } finally {
-    runner.close();
+  using runner = createTreeSitter();
+  if (command === "build-all") {
+    buildParser(runner, join(root, "parsers"));
+    return 0;
   }
+  if (command === "test-corpus") return testCorpus(runner, rest);
+  if (command === "fuzz-all") return fuzzParser(runner, rest);
+  return resultStatus(
+    runner.run(args, { cwd: process.cwd(), stdio: "inherit" }),
+  );
 }
 
 if (import.meta.main === undefined)
@@ -323,5 +341,3 @@ if (import.meta.main) {
     process.exitCode = 1;
   }
 }
-
-export { copyFiles, createTreeSitter, generateParser, packageName, root };
