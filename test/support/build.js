@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { packageName, root } from "../../scripts/tree-sitter.js";
 
@@ -22,14 +22,33 @@ export function assertMetadata(version, description, license, repository) {
   assert.equal(repository, metadata.links.repository);
 }
 
-export function execute(command, args, cwd, expectedStatus) {
+export function assertLicenses(directory) {
+  const files = existsSync(join(root, "unicode"))
+    ? ["LICENSE", "LICENSE-UNICODE"]
+    : ["LICENSE"];
+  for (const name of files) {
+    assert.deepEqual(
+      readFileSync(join(directory, name)),
+      readFileSync(join(root, name)),
+      name,
+    );
+  }
+}
+
+export function execute(
+  command,
+  args,
+  cwd,
+  expectedStatus,
+  timeoutMs = buildTimeoutMs,
+) {
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
   const result = spawnSync(command, args, {
     cwd,
     env,
     encoding: "utf8",
-    timeout: buildTimeoutMs,
+    timeout: timeoutMs,
     maxBuffer: commandOutputBytes,
     windowsHide: true,
     killSignal: "SIGKILL",
@@ -61,6 +80,12 @@ export function packNpmArchive(directory) {
       ]),
     ),
   );
+  for (const { path } of archive.files) {
+    assert.doesNotMatch(
+      path,
+      /^(target|build|dist|node_modules|[.]git|[.]venv)[/]/,
+    );
+  }
   return archive;
 }
 

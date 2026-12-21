@@ -214,9 +214,11 @@ test("repairing a broken command word restores its call without affecting the ne
   ]);
 });
 
-test("stopping at every progress report and resuming keeps comments and conditional branches", () => {
+test("stopping at every progress report and resuming keeps comments, conditional branches and continued openers", () => {
   const parser = createParser();
-  const program = "if(x) #c\nelseif(y)\nelse()\nendif()\n";
+  const program =
+    "if(x) #c\nelseif(y)\nelse()\nendif()\n" +
+    'p("$AA\\\nA\\\r\nA\\\r\nAAA\\\r\n\\\r\n\\\n{v}")\n';
   for (let lines = 0; lines < parseOperationsPerReport; ++lines) {
     const source = "\n".repeat(parseOperationsPerReport + lines) + program;
     const whole = parser.parse(source).rootNode;
@@ -297,4 +299,12 @@ test("editing a UTF-8 continuation byte recomputes the preceding error and word 
   } finally {
     runner.close();
   }
+});
+
+test("forming and removing a reference splits and rejoins the surrounding text", () => {
+  verifyEdits('set(X "abc$def")', [
+    ["$def", "$ENV{def}", []],
+    ["ENV", "", []],
+    ["{def}", "def", []],
+  ]);
 });

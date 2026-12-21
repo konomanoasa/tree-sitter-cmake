@@ -65,7 +65,7 @@ test("invalid UTF-8 retains its byte range and independent syntax issues", () =>
   }
 });
 
-test("a lone surrogate is separate from the text, name or backslash before it", () => {
+test("consecutive lone surrogates are one issue after the text, name or backslash before them", () => {
   const parser = createParser();
   for (const [prefix, suffix, type] of [
     ["p(é", "é)", "argument_text"],
@@ -77,18 +77,20 @@ test("a lone surrogate is separate from the text, name or backslash before it", 
     ["p([[é", "é]])", "bracket_content"],
     ["#é", "é", "comment_text"],
   ]) {
-    const root = parser.parse(`${prefix}\ud800${suffix}`).rootNode;
-    assert.equal(root.hasError, false, root.toString());
-    const start = prefix.length;
-    assert.deepEqual(
-      root
-        .descendantsOfType("invalid_encoding")
-        .map((n) => [n.startIndex, n.endIndex]),
-      [[start, start + 1]],
-      prefix,
-    );
-    const before = root.descendantForIndex(start - 1, start);
-    assert.deepEqual([before.type, before.endIndex], [type, start], prefix);
+    for (const lone of ["\ud800", "\ud800\ud800", "\udc00\ud800"]) {
+      const root = parser.parse(`${prefix}${lone}${suffix}`).rootNode;
+      assert.equal(root.hasError, false, root.toString());
+      const start = prefix.length;
+      assert.deepEqual(
+        root
+          .descendantsOfType("invalid_encoding")
+          .map((n) => [n.startIndex, n.endIndex]),
+        [[start, start + lone.length]],
+        prefix,
+      );
+      const before = root.descendantForIndex(start - 1, start);
+      assert.deepEqual([before.type, before.endIndex], [type, start], prefix);
+    }
   }
 });
 
@@ -173,5 +175,54 @@ test("field lookup returns only direct children across aliased calls, references
         );
       }
     }
+  }
+});
+
+test("argument text stops only at actual reference prefixes", () => {
+  const source =
+    'set(X "abc$def" a日$bc "$ENV{root}\x24{v}$CACHE{x}" [[\x24{v}]])';
+  const root = createParser().parse(source).rootNode;
+  assert.equal(root.hasError, false);
+  assert.deepEqual(root.descendantsOfType("syntax_issue"), []);
+  assert.deepEqual(
+    root.descendantsOfType("argument_text").map((n) => [n.text, n.childCount]),
+    [
+      ["X", 0],
+      ["abc$def", 0],
+      ["a日$bc", 0],
+    ],
+  );
+  assert.deepEqual(
+    root.descendantsOfType("bracket_content").map((n) => n.text),
+    ["\x24{v}"],
+  );
+  const refs = root.descendantsOfType("variable_reference");
+  assert.deepEqual(
+    refs.map((n) => n.childrenForFieldName("open").map((part) => part.text)),
+    [
+      ["$", "ENV", "{"],
+      ["$", "{"],
+      ["$", "CACHE", "{"],
+    ],
+  );
+});
+
+test("a UTF-16 buffer boundary inside a character preserves the original leaf boundaries", () => {
+  const parser = createParser();
+  for (const [source, type, text] of [
+    ['set(x "a😀b")\n', "argument_text", "a😀b"],
+    ["set(x [[a😀b]])\n", "bracket_content", "a😀b"],
+    ["#a日本😀éz\n", "comment_text", "a日本😀éz"],
+    ["p(\x24{a😀b})\n", "invalid_variable_character", "😀"],
+    ["p(\\😀)\n", "escape_identity", "\\😀"],
+    ["😀\n", "argument_text", "😀"],
+    ["\0😀\n", "argument_text", "😀"],
+    ['p(a"x"\0\\😀)\n', "argument_text", "\0\\😀"],
+  ]) {
+    const index = source.search(/[\ud800-\udbff]/);
+    const root = parser.parse(source, null, { bufferSize: index + 2 }).rootNode;
+    assert.equal(root.hasError, false, source);
+    const node = root.descendantForIndex(index, index + 2);
+    assert.deepEqual([node.type, node.text], [type, text], source);
   }
 });

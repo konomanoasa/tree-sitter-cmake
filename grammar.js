@@ -87,8 +87,11 @@ function issue($, key) {
 
 const referenceNameText = /[A-Za-z0-9_.+/-]+/;
 
+// The scanner owns NUL and non-ASCII characters.
+const scannerCharacters = String.raw`\x00\x80-\u{10ffff}`;
+
 function asciiText(excluded) {
-  return new RegExp(`[^${excluded}\\x00\\x80-\\u{10ffff}]+`, "u");
+  return new RegExp(`[^${excluded}${scannerCharacters}]+`, "u");
 }
 
 function inputIssues($) {
@@ -114,12 +117,8 @@ function parentheses($) {
 function continuedOpen($, start) {
   return seq(
     alias(start, $.reference_open_fragment),
-    repeat1(
-      seq(
-        $.quoted_continuation,
-        optional(alias(referenceNameText, $.reference_open_fragment)),
-      ),
-    ),
+    optional(alias(referenceNameText, $.reference_open_fragment)),
+    repeat1($._open_continuation),
     alias("{", $.reference_open_fragment),
   );
 }
@@ -133,9 +132,11 @@ function reference($, quoted) {
       field(
         "open",
         choice(
-          "${",
-          "$ENV{",
-          "$CACHE{",
+          seq(
+            alias($._reference_dollar, "$"),
+            optional(choice("ENV", "CACHE")),
+            "{",
+          ),
           ...(quoted
             ? [
                 $.continued_variable_open,
@@ -185,18 +186,26 @@ function repeatWithIssues(parts, problem) {
   return seq(run, repeat(seq(problem, run)));
 }
 
+function argumentText($, kind) {
+  const quoted = kind !== "unquoted";
+  return prec.right(
+    repeat1(
+      choice(
+        quoted ? $._quoted_ascii : $._word_ascii,
+        $._unicode_text,
+        $._literal_dollar,
+        ...(quoted ? [] : [$._make_reference]),
+        ...(kind === "quoted" ? [] : [$._literal_nul, $._literal_tail]),
+      ),
+    ),
+  );
+}
+
 function argumentParts($, kind) {
   const quoted = kind !== "unquoted";
   const allowsLegacyNul = kind !== "quoted";
-  const literal = choice(
-    asciiText(quoted ? String.raw`"$\\` : String.raw` \t\r\n()#"$\\`),
-    $._unicode_text,
-    "$",
-    ...(quoted ? [] : [$._make_reference]),
-    ...(allowsLegacyNul ? [$._literal_nul, $._literal_tail] : []),
-  );
   const text = choice(
-    alias(literal, $.argument_text),
+    alias($[`${kind}_text`], $.argument_text),
     alias(quoted ? $.quoted_reference : $.word_reference, $.variable_reference),
     $.escape_sequence,
     alias($._escape_prefix, $.escape_prefix),
@@ -307,6 +316,7 @@ export default grammar({
     $._make_name_dollar,
     $._slash_before_nul,
     $._escape_prefix,
+    $._unicode_escape,
     $._adjacent_bracket,
     $._adjacent_argument,
     $._word_end,
@@ -316,6 +326,7 @@ export default grammar({
     $._quote_ref_end,
     $._bad_word_name,
     $._bad_quoted_name,
+    $._reference_dollar,
     $._variable_prefix,
     $._environment_prefix,
     $._cache_prefix,
@@ -410,6 +421,12 @@ export default grammar({
       ),
     identifier: () => /[A-Za-z_][A-Za-z_0-9]*/,
     _unfinished_name: ($) => seq($._unfinished_name_start, $.identifier),
+    _quoted_ascii: () => asciiText(String.raw`"$\\`),
+    _word_ascii: () => asciiText(String.raw` \t\r\n()#"$\\`),
+    _literal_dollar: () => /\$/,
+    unquoted_text: ($) => argumentText($, "unquoted"),
+    quoted_text: ($) => argumentText($, "quoted"),
+    legacy_text: ($) => argumentText($, "legacy"),
     unquoted_argument: ($) =>
       choice(
         seq($._single_bracket, alias("[", $.argument_text)),
@@ -432,15 +449,29 @@ export default grammar({
       ),
     word_reference: ($) => reference($, false),
     quoted_reference: ($) => reference($, true),
-    variable_name: () => token(choice(referenceNameText, "$")),
+    _name_text: () => referenceNameText,
+    variable_name: ($) =>
+      prec.right(repeat1(choice($._name_text, $._literal_dollar))),
+    // Repeating one hidden rule keeps the alias after a resumed parse.
+    _open_continuation: ($) =>
+      seq(
+        $.quoted_continuation,
+        optional(alias(referenceNameText, $.reference_open_fragment)),
+      ),
     continued_variable_open: ($) => continuedOpen($, $._variable_prefix),
     continued_environment_open: ($) => continuedOpen($, $._environment_prefix),
     continued_cache_open: ($) => continuedOpen($, $._cache_prefix),
     _continued_unknown_reference: ($) => continuedOpen($, $._unknown_prefix),
     _unknown_reference: () => token(seq("$", referenceNameText, "{")),
     escape_sequence: ($) =>
-      choice($.escape_identity, $.escape_encoded, $.escape_semicolon),
-    escape_identity: () => /\\[^A-Za-z0-9;\n]/,
+      choice(
+        $.escape_identity,
+        alias($._unicode_escape, $.escape_identity),
+        $.escape_encoded,
+        $.escape_semicolon,
+      ),
+    escape_identity: () =>
+      new RegExp(String.raw`\\[^A-Za-z0-9;\n${scannerCharacters}]`, "u"),
     escape_encoded: () => token(prec(1, /\\[nrt]/)),
     escape_semicolon: () => "\\;",
     quoted_continuation: () => /\\\r?\n/,

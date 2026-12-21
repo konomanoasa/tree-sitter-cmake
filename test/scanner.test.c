@@ -7,18 +7,31 @@ typedef struct {
   size_t length;
   size_t position;
   size_t end;
+  size_t width;
 } TestLexer;
 
 static void seek(TestLexer *test, size_t position) {
+  const unsigned char *input = (const unsigned char *)test->input;
   test->position = position;
-  test->lexer.lookahead =
-    position < test->length ? (unsigned char)test->input[position] : 0;
+  test->width = 1;
+  test->lexer.lookahead = position < test->length ? input[position] : 0;
+  // Three bytes encode a character up to U+FFFF, also a lone surrogate.
+  if (
+    test->lexer.lookahead >= 0xe0 &&
+    test->lexer.lookahead < 0xf0 &&
+    position + 3 <= test->length
+  ) {
+    test->lexer.lookahead = (input[position] & 0x0f) << 12 |
+      (input[position + 1] & 0x3f) << 6 |
+      (input[position + 2] & 0x3f);
+    test->width = 3;
+  }
 }
 
 static void mock_advance(TSLexer *lexer, bool skip) {
   (void)skip;
   TestLexer *test = (TestLexer *)lexer;
-  seek(test, test->position + 1);
+  seek(test, test->position + test->width);
 }
 
 static void mock_mark_end(TSLexer *lexer) {
@@ -63,7 +76,7 @@ static void repeated_nuls_look_ahead_once_per_word(void) {
   const char input[] = "\0x\0y)";
   TestLexer test = test_lexer(input, sizeof(input) - 1);
   Scanner scanner = {0};
-  bool valid[RECOVERY + 1] = {
+  bool valid[TOKEN_COUNT] = {
     [INVALID_NUL_START] = true,
     [LITERAL_NUL_START] = true
   };
@@ -86,7 +99,7 @@ static void nested_references_share_quote_lookahead(void) {
     {"\"a#\"", 2, WORD_REF_END},
     {"\"abc", 4, WORD_REF_END},
   };
-  const bool valid[RECOVERY + 1] = {
+  const bool valid[TOKEN_COUNT] = {
     [WORD_REF_END] = true,
     [INTERRUPTED_REFERENCE] = true
   };
@@ -108,13 +121,23 @@ static void nested_references_share_quote_lookahead(void) {
 static void completed_items_keep_their_lookahead(void) {
   const struct {
     const char *input;
-    bool valid[RECOVERY + 1];
+    bool valid[TOKEN_COUNT];
     bool found;
     enum Token token;
     size_t end;
   } cases[] = {
+    {"$ENV{name}", {[REFERENCE_DOLLAR] = true}, true, REFERENCE_DOLLAR, 1},
+    {"$CACHE", {[REFERENCE_DOLLAR] = true}, false, 0, 0},
+    {"$E\\\nNV{name}",
+      {[REFERENCE_DOLLAR] = true,
+        [VARIABLE_PREFIX] = true,
+        [ENVIRONMENT_PREFIX] = true},
+      true,
+      ENVIRONMENT_PREFIX,
+      1},
     {"\n", {[COMMENT_END] = true}, true, COMMENT_END, 0},
     {"x\n", {[COMMENT_END] = true}, false, 0, 0},
+    {"\xed\xa0\x80\n", {[COMMENT_END] = true}, false, 0, 0},
     {"else (", {[KW_ELSE] = true, [BLOCK_BOUNDARY] = true}, true, KW_ELSE, 4},
     {"p(", {[KW_ELSE] = true, [BLOCK_BOUNDARY] = true}, false, 0, 0},
   };
@@ -141,7 +164,7 @@ int main(void) {
   completed_items_keep_their_lookahead();
   Scanner scanner = {0};
   TestLexer test = test_lexer("m\n", 2);
-  bool valid[RECOVERY + 1] = {[NEXT_TOKEN] = true};
+  bool valid[TOKEN_COUNT] = {[NEXT_TOKEN] = true};
   assert(tree_sitter_cmake_external_scanner_scan(&scanner, &test.lexer, valid));
   assert(test.lexer.result_symbol == NEXT_TOKEN);
   seek(&test, 1);

@@ -19,11 +19,12 @@
   ] @punctuation.bracket)
 
 [
-  "${"
-  "$ENV{"
-  "$CACHE{"
+  "$"
+  "ENV"
+  "CACHE"
+  "{"
   "}"
-] @punctuation.bracket
+] @punctuation.special
 
 "\"" @punctuation.delimiter
 
@@ -34,13 +35,13 @@
   ] @punctuation.delimiter)
 
 (continued_variable_open
-  (reference_open_fragment) @punctuation.bracket)
+  (reference_open_fragment) @punctuation.special)
 
 (continued_environment_open
-  (reference_open_fragment) @punctuation.bracket)
+  (reference_open_fragment) @punctuation.special)
 
 (continued_cache_open
-  (reference_open_fragment) @punctuation.bracket)
+  (reference_open_fragment) @punctuation.special)
 
 (variable_name) @variable
 

@@ -62,3 +62,44 @@ p()
             (argument_text))))))
   (command_invocation
     name: (identifier)))
+
+==================
+A dollar sign where a command or a line end is expected starts an unexpected word
+==================
+
+${x}
+p()$(v)
+q $y
+
+---
+
+(source_file
+  issue: (syntax_issue
+    (invalid_syntax
+      (unexpected_command_token
+        (unquoted_argument
+          (variable_reference
+            name: (variable_name))))))
+  (command_invocation
+    name: (identifier))
+  issue: (syntax_issue
+    (invalid_syntax
+      (missing_line_ending)))
+  issue: (syntax_issue
+    (invalid_syntax
+      (unexpected_command_token
+        (unquoted_argument
+          (argument_text)))))
+  (command_invocation
+    name: (identifier)
+    issue: (syntax_issue
+      (invalid_syntax
+        (missing_opening_parenthesis))))
+  issue: (syntax_issue
+    (invalid_syntax
+      (missing_line_ending)))
+  issue: (syntax_issue
+    (invalid_syntax
+      (unexpected_command_token
+        (unquoted_argument
+          (argument_text))))))

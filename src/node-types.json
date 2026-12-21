@@ -1448,6 +1448,11 @@
     }
   },
   {
+    "type": "variable_name",
+    "named": true,
+    "fields": {}
+  },
+  {
     "type": "variable_reference",
     "named": true,
     "fields": {
@@ -1490,19 +1495,19 @@
         ]
       },
       "open": {
-        "multiple": false,
+        "multiple": true,
         "required": false,
         "types": [
           {
-            "type": "$CACHE{",
+            "type": "$",
             "named": false
           },
           {
-            "type": "$ENV{",
+            "type": "CACHE",
             "named": false
           },
           {
-            "type": "${",
+            "type": "ENV",
             "named": false
           },
           {
@@ -1516,6 +1521,10 @@
           {
             "type": "continued_variable_open",
             "named": true
+          },
+          {
+            "type": "{",
+            "named": false
           }
         ]
       }
@@ -1628,15 +1637,7 @@
     "named": false
   },
   {
-    "type": "$CACHE{",
-    "named": false
-  },
-  {
-    "type": "$ENV{",
-    "named": false
-  },
-  {
-    "type": "${",
+    "type": "$",
     "named": false
   },
   {
@@ -1645,6 +1646,14 @@
   },
   {
     "type": ")",
+    "named": false
+  },
+  {
+    "type": "CACHE",
+    "named": false
+  },
+  {
+    "type": "ENV",
     "named": false
   },
   {
@@ -1760,8 +1769,8 @@
     "named": true
   },
   {
-    "type": "variable_name",
-    "named": true
+    "type": "{",
+    "named": false
   },
   {
     "type": "}",

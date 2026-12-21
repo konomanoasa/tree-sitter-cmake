@@ -6,7 +6,7 @@
 [![PyPI](https://img.shields.io/pypi/v/konomanoasa-tree-sitter-cmake)](https://pypi.org/project/konomanoasa-tree-sitter-cmake/)
 
 [Tree-sitter](https://tree-sitter.github.io/tree-sitter/) grammar for
-CMake 4.5.1.
+CMake 4.5.2.
 
 ## Installation
 

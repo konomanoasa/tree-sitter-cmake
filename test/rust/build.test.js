@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  assertLicenses,
   assertMetadata,
   packageName,
   referencePlatform,
@@ -75,6 +76,7 @@ test("a Rust consumer builds and uses the bindings from npm and Cargo archives",
     mkdirSync(cargoRoot);
     run("tar", ["-xf", archives[0], "-C", "cargo"], packageDirectory);
     const cargoSource = join(cargoRoot, archives[0].slice(0, -".crate".length));
+    assertLicenses(cargoSource);
 
     for (const [format, source] of [
       ["npm", npmSource],
@@ -98,6 +100,8 @@ test("a Rust consumer builds and uses the bindings from npm and Cargo archives",
         "Cargo.toml must declare the bindings integration test",
       );
       copyFileSync(bindings.src_path, join(consumer, "tests/bindings.rs"));
+      if (format === "cargo")
+        copyFileSync(join(source, "Cargo.lock"), join(consumer, "Cargo.lock"));
       writeFileSync(
         join(consumer, "Cargo.toml"),
         [

@@ -113,12 +113,14 @@ D{q}")
         name: (variable_reference
           open: (continued_environment_open
             (reference_open_fragment)
+            (reference_open_fragment)
             (quoted_continuation)
             (reference_open_fragment)
             (reference_open_fragment))
           name: (variable_name)))
       (variable_reference
         open: (continued_cache_open
+          (reference_open_fragment)
           (reference_open_fragment)
           (quoted_continuation)
           (reference_open_fragment)
@@ -128,6 +130,7 @@ D{q}")
         issue: (syntax_issue
           (invalid_syntax
             (unsupported_reference
+              (reference_open_fragment)
               (reference_open_fragment)
               (quoted_continuation)
               (reference_open_fragment)
