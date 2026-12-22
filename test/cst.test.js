@@ -11,6 +11,8 @@ test("invalid UTF-8 retains its byte range and independent syntax issues", () =>
     const path = join(runner.directory, "CMakeLists.txt");
     for (const [prefix, suffix, otherReason] of [
       ['p("日', '本")'],
+      ['p("日\\\r\n', '本")'],
+      ['p("\x24{a', '\\\nb}")'],
       ["p(a", "z)"],
       ["p([=[a", "z]=])"],
       ["#[[a", "z]]"],
@@ -45,10 +47,12 @@ test("invalid UTF-8 retains its byte range and independent syntax issues", () =>
       ]);
       assert.ifError(result.error);
       assert.equal(result.status, 0, result.stderr + result.stdout);
-      const col = Buffer.byteLength(prefix);
+      const lines = prefix.split("\n");
+      const row = lines.length - 1;
+      const col = Buffer.byteLength(lines[row]);
       assert.ok(
         result.stdout.includes(
-          `(invalid_encoding [0, ${col}] - [0, ${col + 2}]`,
+          `(invalid_encoding [${row}, ${col}] - [${row}, ${col + 2}]`,
         ),
         result.stdout,
       );
@@ -100,6 +104,7 @@ test("NUL is retained in line comments and localized in arguments and bracket co
     ["#a\0b\np()", []],
     ["p()\0q()", [3]],
     ['p("a\0b")', [4]],
+    ['p("a\\\n\0\\\r\nb")', [6]],
     ["p(a\0b)", [3]],
     ["p([[a\0b]])", [5]],
     ["#[[a\0b]]", [4]],
@@ -207,10 +212,84 @@ test("argument text stops only at actual reference prefixes", () => {
   );
 });
 
+test("a joined cache kind keeps its anonymous open field and both physical continuations", () => {
+  const source = 'p("$CA\\\r\n\\\nCHE{ab\\\ncd}")';
+  const root = createParser().parse(source).rootNode;
+  assert.equal(root.hasError, false);
+  assert.deepEqual(root.descendantsOfType("syntax_issue"), []);
+  const [ref] = root.descendantsOfType("variable_reference");
+  const offset = source.indexOf("$");
+  assert.deepEqual(
+    ref.children.map((node, i) => [
+      ref.fieldNameForChild(i),
+      node.type,
+      node.isNamed,
+      node.startIndex - offset,
+      node.endIndex - offset,
+    ]),
+    [
+      ["open", "$", false, 0, 1],
+      ["open", "CACHE", false, 1, 11],
+      ["open", "{", false, 11, 12],
+      ["name", "variable_name", true, 12, 18],
+      ["close", "}", false, 18, 19],
+    ],
+  );
+  assert.deepEqual(
+    ref.childrenForFieldName("open").map((node) => node.text),
+    ["$", "CA\\\r\n\\\nCHE", "{"],
+  );
+  assert.deepEqual(
+    ref
+      .descendantsOfType("line_continuation")
+      .map((node) => [
+        node.parent?.type,
+        node.startIndex - offset,
+        node.endIndex - offset,
+      ]),
+    [
+      ["CACHE", 3, 6],
+      ["CACHE", 6, 8],
+      ["variable_name", 14, 16],
+    ],
+  );
+});
+
+test("only continuations inside a single text run belong to argument_text", () => {
+  const source = 'p("\\\na\\\n\\\r\nb\\\n$E\\\nNV{x}\\\n" "$E\\\nNV")';
+  const root = createParser().parse(source).rootNode;
+  assert.equal(root.hasError, false);
+  assert.deepEqual(root.descendantsOfType("syntax_issue"), []);
+  assert.deepEqual(
+    root
+      .descendantsOfType("argument_text")
+      .map((node) => [node.text, node.childCount]),
+    [
+      ["a\\\n\\\r\nb", 2],
+      ["$E\\\nNV", 1],
+    ],
+  );
+  assert.deepEqual(
+    root
+      .descendantsOfType("line_continuation")
+      .map((node) => node.parent?.type),
+    [
+      "quoted_argument",
+      "argument_text",
+      "argument_text",
+      "quoted_argument",
+      "ENV",
+      "quoted_argument",
+      "argument_text",
+    ],
+  );
+});
+
 test("a UTF-16 buffer boundary inside a character preserves the original leaf boundaries", () => {
   const parser = createParser();
   for (const [source, type, text] of [
     ['set(x "a😀b")\n', "argument_text", "a😀b"],
+    ['p("a\\\n😀\\\r\nb")', "argument_text", "a\\\n😀\\\r\nb"],
     ["set(x [[a😀b]])\n", "bracket_content", "a😀b"],
     ["#a日本😀éz\n", "comment_text", "a日本😀éz"],
     ["p(\x24{a😀b})\n", "invalid_variable_character", "😀"],

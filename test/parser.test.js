@@ -27,6 +27,113 @@ test("a missing call close at EOF retains the arguments and marks the insertion 
   assert.equal(complete.descendantsOfType("syntax_issue").length, 0);
 });
 
+test("only an unpaired backslash continues a quoted line and keeps the following indentation", () => {
+  const parser = createParser();
+  for (const newline of ["\n", "\r\n"]) {
+    for (const { slashes, escapes, starts } of [
+      { slashes: "", escapes: 0, starts: [] },
+      { slashes: "\\", escapes: 0, starts: [4] },
+      { slashes: "\\\\", escapes: 1, starts: [] },
+      { slashes: "\\\\\\", escapes: 1, starts: [6] },
+    ]) {
+      const source = `p("a${slashes}${newline}  b")`;
+      const root = parser.parse(source).rootNode;
+      assert.equal(root.hasError, false);
+      assert.deepEqual(root.descendantsOfType("syntax_issue"), []);
+      assert.equal(root.descendantsOfType("escape_identity").length, escapes);
+      assert.deepEqual(
+        root
+          .descendantsOfType("line_continuation")
+          .map((n) => [n.startIndex, n.text]),
+        starts.map((start) => [start, `\\${newline}`]),
+      );
+      assert.ok(
+        root.descendantsOfType("argument_text").at(-1)?.text.endsWith("  b"),
+      );
+    }
+  }
+});
+
+test("a backslash before a newline is invalid in a word and literal in brackets and comments", () => {
+  const parser = createParser();
+  for (const newline of ["\n", "\r\n"]) {
+    const text = `a\\${newline}b`;
+    const source = `p(${text} [[${text}]] #[[${text}]] #a\\${newline})`;
+    const root = parser.parse(source).rootNode;
+    assert.equal(root.hasError, false);
+    assert.deepEqual(root.descendantsOfType("line_continuation"), []);
+    assert.deepEqual(
+      root
+        .descendantsOfType("syntax_issue")
+        .map((n) => [
+          n.firstNamedChild?.firstNamedChild?.type,
+          n.startIndex,
+          n.endIndex,
+        ]),
+      [["invalid_escape", 3, 4]],
+    );
+    assert.deepEqual(
+      root.descendantsOfType("bracket_content").map((n) => n.text),
+      [text, text],
+    );
+    assert.deepEqual(
+      root.descendantsOfType("comment_text").map((n) => n.text),
+      ["a\\"],
+    );
+  }
+});
+
+test("an escaped dollar stays literal and a nested reference interrupts a continued name", () => {
+  const source = 'p("\\$E\\\nNV{z} \x24{a\\\n$EN\\\nV{b\\\nc}d\\\n$z}")';
+  const root = createParser().parse(source).rootNode;
+  assert.equal(root.hasError, false);
+  assert.deepEqual(root.descendantsOfType("syntax_issue"), []);
+  assert.deepEqual(
+    root.descendantsOfType("argument_text").map((n) => n.text),
+    ["E\\\nNV{z} "],
+  );
+  const [outer, inner] = root.descendantsOfType("variable_reference");
+  assert.deepEqual(
+    outer.childrenForFieldName("name").map((n) => n.text),
+    ["a", "$EN\\\nV{b\\\nc}", "d\\\n$z"],
+  );
+  assert.equal(inner.childForFieldName("name")?.text, "b\\\nc");
+  assert.deepEqual(
+    root.descendantsOfType("line_continuation").map((n) => n.parent?.type),
+    [
+      "argument_text",
+      "variable_reference",
+      "ENV",
+      "variable_name",
+      "variable_name",
+    ],
+  );
+});
+
+test("a continued reference missing its close reports the insertion point at a quote or EOF", () => {
+  const parser = createParser();
+  const prefix = 'p("$E\\\nNV{a\\\r\nb';
+  for (const [suffix, category] of [
+    ['")\nq()', "invalid_syntax"],
+    ["", "incomplete_syntax"],
+  ]) {
+    const root = parser.parse(prefix + suffix).rootNode;
+    assert.equal(root.hasError, false);
+    const [ref] = root.descendantsOfType("variable_reference");
+    const issue = ref.childForFieldName("issue");
+    assert.ok(issue);
+    assert.equal(issue.firstNamedChild?.type, category);
+    assert.equal(
+      issue.firstNamedChild?.firstNamedChild?.type,
+      "missing_reference_close",
+    );
+    assert.deepEqual(
+      [issue.startIndex, issue.endIndex],
+      [prefix.length, prefix.length],
+    );
+  }
+});
+
 test("an escaped lone CR stays in a legacy argument and CRLF starts a separate quoted argument", () => {
   const parser = createParser();
   for (const { source, expected } of [

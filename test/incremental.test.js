@@ -105,9 +105,14 @@ test("editing a quote pair switches reference recovery between a delimiter and a
 
 test("editing a continued environment prefix reclassifies its reference and restores a contiguous opener", () => {
   verifyEdits('p("$EN\\\r\nV{n}")\nq()', [
-    ["V{", "X{", ["unsupported_reference"]],
-    ["X{", "V{", []],
-    ["\\\r\n", "", []],
+    ["V", "X", ["unsupported_reference"]],
+    ["X", "V", []],
+    ["\r\n", "\n", []],
+    ["\\\n", "", []],
+    ["ENV", "CA\\\n\\\r\nCHE", []],
+    ["n}", "n\\\nm}", []],
+    ["\\\nm", "\\\n@", ["invalid_variable_character"]],
+    ["@", "m", []],
   ]);
 });
 
@@ -218,7 +223,8 @@ test("stopping at every progress report and resuming keeps comments, conditional
   const parser = createParser();
   const program =
     "if(x) #c\nelseif(y)\nelse()\nendif()\n" +
-    'p("$AA\\\nA\\\r\nA\\\r\nAAA\\\r\n\\\r\n\\\n{v}")\n';
+    'p("$AA\\\nA\\\r\nA\\\r\nAAA\\\r\n\\\r\n\\\n{v}"\n' +
+    '"a\\\nb\\\n$E\\\nNV{v\\\n$CA\\\r\n\\\nCHE{n\\\nm}}")\nq()';
   for (let lines = 0; lines < parseOperationsPerReport; ++lines) {
     const source = "\n".repeat(parseOperationsPerReport + lines) + program;
     const whole = parser.parse(source).rootNode;
@@ -245,6 +251,7 @@ test("a missing separator after a bracket persists when a surrogate pair is comp
 test("completing a surrogate pair extends the text, name or escape before it", () => {
   for (const [prefix, suffix, expectedIssues] of [
     ["p(é", ")", []],
+    ['p("x\\\n', '")', []],
     ["p(\\", ")", []],
     ["p(\x24{é", "})", ["invalid_variable_character"]],
     ["p([[é", "]])", []],
@@ -306,5 +313,18 @@ test("forming and removing a reference splits and rejoins the surrounding text",
     ["$def", "$ENV{def}", []],
     ["ENV", "", []],
     ["{def}", "def", []],
+  ]);
+});
+
+test("editing the opening brace moves preceding continuations into and out of the text", () => {
+  verifyEdits('p("a\\\n$ENV{x}")\nq()', [
+    ["{", "", []],
+    ["x", "{x", []],
+    ["\\\n", "\\\\\n", []],
+    ["\\\\\n", "\\\\\\\r\n", []],
+    ["\\\\\\\r\n", "\\\r\n\\\n", []],
+    ["ENV", "E\\\nNV", []],
+    ["{", "", []],
+    ["x", "{x", []],
   ]);
 });

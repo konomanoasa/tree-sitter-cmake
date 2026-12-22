@@ -34,15 +34,6 @@
     (bracket_close)
   ] @punctuation.delimiter)
 
-(continued_variable_open
-  (reference_open_fragment) @punctuation.special)
-
-(continued_environment_open
-  (reference_open_fragment) @punctuation.special)
-
-(continued_cache_open
-  (reference_open_fragment) @punctuation.special)
-
 (variable_name) @variable
 
 [
@@ -51,7 +42,11 @@
   (escape_semicolon)
 ] @string.escape
 
-(quoted_continuation) @punctuation.special
+(quoted_argument
+  (line_continuation) @punctuation.special)
+
+(variable_reference
+  (line_continuation) @punctuation.special)
 
 (line_comment
   [

@@ -89,13 +89,40 @@ p(${a"b"c} a"${n"x} tail)
       (argument_text))))
 
 ==================
-Continued openers retain their reference kinds and the source fragments
+Line continuations stay inside the environment kind and variable name
+:cst
 ==================
+p("$E\
+NV{ab\
+cd}")
 
+---
+
+0:0 - 3:0   source_file
+0:0 - 2:5     command_invocation
+0:0 - 0:1       name: identifier `p`
+0:1 - 0:2       "("
+0:2 - 2:4       argument: quoted_argument
+0:2 - 0:3         "\""
+0:3 - 2:3         variable_reference
+0:3 - 0:4           "$"
+0:4 - 1:2           "ENV"
+0:5 - 1:0             line_continuation
+0:5 - 0:7               `\\\n`
+1:2 - 1:3           "{"
+1:3 - 2:2           name: variable_name
+1:5 - 2:0             line_continuation
+1:5 - 1:7               `\\\n`
+2:2 - 2:3           "}"
+2:3 - 2:4         "\""
+2:4 - 2:5       ")"
+
+==================
+Continuations between delimiters stay independent of names and nested references
+==================
 p("$\
-{x_$E\
-NV{n}}$CA\
-CHE{c}$BA\
+{x_$ENV\
+{n}}$BA\
 D{q}")
 
 ---
@@ -105,34 +132,14 @@ D{q}")
     name: (identifier)
     argument: (quoted_argument
       (variable_reference
-        open: (continued_variable_open
-          (reference_open_fragment)
-          (quoted_continuation)
-          (reference_open_fragment))
+        (line_continuation)
         name: (variable_name)
         name: (variable_reference
-          open: (continued_environment_open
-            (reference_open_fragment)
-            (reference_open_fragment)
-            (quoted_continuation)
-            (reference_open_fragment)
-            (reference_open_fragment))
+          (line_continuation)
           name: (variable_name)))
-      (variable_reference
-        open: (continued_cache_open
-          (reference_open_fragment)
-          (reference_open_fragment)
-          (quoted_continuation)
-          (reference_open_fragment)
-          (reference_open_fragment))
-        name: (variable_name))
       (variable_reference
         issue: (syntax_issue
           (invalid_syntax
             (unsupported_reference
-              (reference_open_fragment)
-              (reference_open_fragment)
-              (quoted_continuation)
-              (reference_open_fragment)
-              (reference_open_fragment))))
+              (line_continuation))))
         name: (variable_name)))))

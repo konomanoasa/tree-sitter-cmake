@@ -20,9 +20,8 @@ b\q")
         (escape_encoded))
       (escape_sequence
         (escape_semicolon))
-      (argument_text)
-      (quoted_continuation)
-      (argument_text)
+      (argument_text
+        (line_continuation))
       issue: (syntax_issue
         (invalid_syntax
           (invalid_escape))))))

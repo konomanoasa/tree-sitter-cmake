@@ -100,20 +100,24 @@ const cases = [
     ],
   },
   {
-    source: 'p("$EN\\\nV{name}$BA\\\nD{bad}")',
+    source: 'p("a\\\nb\\\n$EN\\\nV{na\\\r\nme}$BA\\\nD{bad}$\\\n{n}")',
     expected: [
       ["function.call", "p"],
       ["punctuation.bracket", "("],
       ["punctuation.delimiter", '"'],
+      ["string", "a\\\nb"],
+      ["punctuation.special", "\\\n"],
       ["punctuation.special", "$"],
-      ["punctuation.special", "EN"],
-      ["punctuation.special", "\\\n"],
-      ["punctuation.special", "V"],
+      ["punctuation.special", "EN\\\nV"],
       ["punctuation.special", "{"],
-      ["variable", "name"],
+      ["variable", "na\\\r\nme"],
       ["punctuation.special", "}"],
-      ["punctuation.special", "\\\n"],
       ["variable", "bad"],
+      ["punctuation.special", "}"],
+      ["punctuation.special", "$"],
+      ["punctuation.special", "\\\n"],
+      ["punctuation.special", "{"],
+      ["variable", "n"],
       ["punctuation.special", "}"],
       ["punctuation.delimiter", '"'],
       ["punctuation.bracket", ")"],
@@ -121,7 +125,7 @@ const cases = [
   },
 ];
 
-test("final captures follow leaf ownership in complete and incomplete calls", () => {
+test("final captures follow token boundaries in complete and incomplete calls", () => {
   const parser = createParser();
   const query = new Parser.Query(language, language.HIGHLIGHTS_QUERY);
   for (const { source, expected } of cases) {
@@ -129,7 +133,23 @@ test("final captures follow leaf ownership in complete and incomplete calls", ()
     for (const { name, node } of query.captures(
       parser.parse(source).rootNode,
     )) {
-      assert.equal(node.childCount, 0, node.toString());
+      if (node.childCount) {
+        assert.ok(
+          ["argument_text", "variable_name", "ENV", "CACHE"].includes(
+            node.type,
+          ),
+        );
+        assert.ok(
+          node.children.every((child) => child.type === "line_continuation"),
+        );
+      }
+      if (node.type === "line_continuation") {
+        assert.ok(
+          ["quoted_argument", "variable_reference"].includes(
+            node.parent?.type ?? "",
+          ),
+        );
+      }
       assert.ok(node.endIndex > node.startIndex);
       captures.set(node.startIndex, [name, node.text]);
     }

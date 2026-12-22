@@ -1,8 +1,48 @@
 [
   {
+    "type": "CACHE",
+    "named": false,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "line_continuation",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "ENV",
+    "named": false,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "line_continuation",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "argument_text",
     "named": true,
-    "fields": {}
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "line_continuation",
+          "named": true
+        }
+      ]
+    }
   },
   {
     "type": "block",
@@ -272,63 +312,6 @@
         },
         {
           "type": "line_comment",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "continued_cache_open",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": true,
-      "types": [
-        {
-          "type": "quoted_continuation",
-          "named": true
-        },
-        {
-          "type": "reference_open_fragment",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "continued_environment_open",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": true,
-      "types": [
-        {
-          "type": "quoted_continuation",
-          "named": true
-        },
-        {
-          "type": "reference_open_fragment",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "continued_variable_open",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": true,
-      "types": [
-        {
-          "type": "quoted_continuation",
-          "named": true
-        },
-        {
-          "type": "reference_open_fragment",
           "named": true
         }
       ]
@@ -1251,7 +1234,7 @@
           "named": true
         },
         {
-          "type": "quoted_continuation",
+          "type": "line_continuation",
           "named": true
         },
         {
@@ -1437,11 +1420,7 @@
       "required": false,
       "types": [
         {
-          "type": "quoted_continuation",
-          "named": true
-        },
-        {
-          "type": "reference_open_fragment",
+          "type": "line_continuation",
           "named": true
         }
       ]
@@ -1450,7 +1429,17 @@
   {
     "type": "variable_name",
     "named": true,
-    "fields": {}
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "line_continuation",
+          "named": true
+        }
+      ]
+    }
   },
   {
     "type": "variable_reference",
@@ -1511,18 +1500,6 @@
             "named": false
           },
           {
-            "type": "continued_cache_open",
-            "named": true
-          },
-          {
-            "type": "continued_environment_open",
-            "named": true
-          },
-          {
-            "type": "continued_variable_open",
-            "named": true
-          },
-          {
             "type": "{",
             "named": false
           }
@@ -1538,7 +1515,7 @@
           "named": true
         },
         {
-          "type": "quoted_continuation",
+          "type": "line_continuation",
           "named": true
         }
       ]
@@ -1649,14 +1626,6 @@
     "named": false
   },
   {
-    "type": "CACHE",
-    "named": false
-  },
-  {
-    "type": "ENV",
-    "named": false
-  },
-  {
     "type": "bracket_close",
     "named": true
   },
@@ -1709,6 +1678,10 @@
     "named": true
   },
   {
+    "type": "line_continuation",
+    "named": true
+  },
+  {
     "type": "missing_argument_separator",
     "named": true
   },
@@ -1758,14 +1731,6 @@
   },
   {
     "type": "missing_reference_close",
-    "named": true
-  },
-  {
-    "type": "quoted_continuation",
-    "named": true
-  },
-  {
-    "type": "reference_open_fragment",
     "named": true
   },
   {

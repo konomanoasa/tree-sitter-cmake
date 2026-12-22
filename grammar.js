@@ -32,8 +32,8 @@ const problems = {
     ["ref_at_quote", "_quote_ref_end", "missing_reference_close"],
     ["unknown_ref", "_unknown_reference", "unsupported_reference"],
     [
-      "continued_unknown_ref",
-      "_continued_unknown_reference",
+      "quoted_unknown_ref",
+      "_quoted_unknown_reference",
       "unsupported_reference",
     ],
     ["bad_word_name", "_bad_word_name", "invalid_variable_character"],
@@ -87,7 +87,6 @@ function issue($, key) {
 
 const referenceNameText = /[A-Za-z0-9_.+/-]+/;
 
-// The scanner owns NUL and non-ASCII characters.
 const scannerCharacters = String.raw`\x00\x80-\u{10ffff}`;
 
 function asciiText(excluded) {
@@ -114,12 +113,25 @@ function parentheses($) {
   );
 }
 
-function continuedOpen($, start) {
+function joinedText($, part, join) {
+  const continuation = seq(
+    alias(join, $.line_continuation),
+    repeat($.line_continuation),
+  );
+  return prec.right(seq(part, repeat(seq(optional(continuation), part))));
+}
+
+function quotedOpen($, prefix, kind) {
   return seq(
-    alias(start, $.reference_open_fragment),
-    optional(alias(referenceNameText, $.reference_open_fragment)),
-    repeat1($._open_continuation),
-    alias("{", $.reference_open_fragment),
+    field("open", alias(prefix, "$")),
+    repeat($.line_continuation),
+    ...(kind
+      ? [
+          field("open", alias($._reference_kind, kind)),
+          repeat($.line_continuation),
+        ]
+      : []),
+    field("open", "{"),
   );
 }
 
@@ -128,33 +140,30 @@ function reference($, quoted) {
   const invalidName = quoted ? "bad_quoted_name" : "bad_word_name";
   const end = quoted ? "ref_at_quote" : "ref_at_word";
   return seq(
-    choice(
-      field(
-        "open",
-        choice(
-          seq(
-            alias($._reference_dollar, "$"),
-            optional(choice("ENV", "CACHE")),
-            "{",
+    quoted
+      ? choice(
+          quotedOpen($, $._variable_prefix),
+          quotedOpen($, $._environment_prefix, "ENV"),
+          quotedOpen($, $._cache_prefix, "CACHE"),
+          issue($, "quoted_unknown_ref"),
+        )
+      : choice(
+          field(
+            "open",
+            seq(
+              alias($._reference_dollar, "$"),
+              optional(choice("ENV", "CACHE")),
+              "{",
+            ),
           ),
-          ...(quoted
-            ? [
-                $.continued_variable_open,
-                $.continued_environment_open,
-                $.continued_cache_open,
-              ]
-            : []),
+          issue($, "unknown_ref"),
         ),
-      ),
-      issue($, "unknown_ref"),
-      ...(quoted ? [issue($, "continued_unknown_ref")] : []),
-    ),
     repeat(
       choice(
         field(
           "name",
           choice(
-            $.variable_name,
+            quoted ? alias($._quoted_name, $.variable_name) : $.variable_name,
             alias(quoted ? $._newline : $._make_name_dollar, $.variable_name),
             alias(nested, $.variable_reference),
             $.escape_sequence,
@@ -163,7 +172,7 @@ function reference($, quoted) {
         ...inputIssues($),
         alias($._escape_prefix, $.escape_prefix),
         ...(quoted
-          ? [$.quoted_continuation, issue($, "name_cr_at_eof")]
+          ? [$.line_continuation, issue($, "name_cr_at_eof")]
           : [issue($, "bad_continuation")]),
         issue($, invalidName),
         issue($, "escape_at_nul"),
@@ -180,7 +189,6 @@ function reference($, quoted) {
   );
 }
 
-// Mixed repeats can expose nested issues as direct fields.
 function repeatWithIssues(parts, problem) {
   const run = repeat(parts);
   return seq(run, repeat(seq(problem, run)));
@@ -188,17 +196,16 @@ function repeatWithIssues(parts, problem) {
 
 function argumentText($, kind) {
   const quoted = kind !== "unquoted";
-  return prec.right(
-    repeat1(
-      choice(
-        quoted ? $._quoted_ascii : $._word_ascii,
-        $._unicode_text,
-        $._literal_dollar,
-        ...(quoted ? [] : [$._make_reference]),
-        ...(kind === "quoted" ? [] : [$._literal_nul, $._literal_tail]),
-      ),
-    ),
+  const part = choice(
+    quoted ? $._quoted_ascii : $._word_ascii,
+    $._unicode_text,
+    $._literal_dollar,
+    ...(quoted ? [] : [$._make_reference]),
+    ...(kind === "quoted" ? [] : [$._literal_nul, $._literal_tail]),
   );
+  return kind === "quoted"
+    ? joinedText($, part, $._text_join)
+    : prec.right(repeat1(part));
 }
 
 function argumentParts($, kind) {
@@ -209,7 +216,7 @@ function argumentParts($, kind) {
     alias(quoted ? $.quoted_reference : $.word_reference, $.variable_reference),
     $.escape_sequence,
     alias($._escape_prefix, $.escape_prefix),
-    ...(kind === "quoted" ? [$.quoted_continuation] : []),
+    ...(kind === "quoted" ? [$.line_continuation] : []),
   );
   const problem = choice(
     ...inputIssues($),
@@ -246,7 +253,6 @@ function item($, inBody) {
     $._line_comment,
     seq($.bracket_comment, $._line_end),
     seq(inBody ? field("body", call) : call, $._line_end),
-    // Self-aliasing keeps block issues off source_file.
     ...blocks.map(([, node]) =>
       inBody ? field("body", $[node]) : alias($[node], $[node]),
     ),
@@ -331,6 +337,9 @@ export default grammar({
     $._environment_prefix,
     $._cache_prefix,
     $._unknown_prefix,
+    $._text_join,
+    $._name_join,
+    $._kind_join,
     $._last_slash,
     $._bad_continuation,
     $._eof_boundary,
@@ -452,16 +461,16 @@ export default grammar({
     _name_text: () => referenceNameText,
     variable_name: ($) =>
       prec.right(repeat1(choice($._name_text, $._literal_dollar))),
-    // Repeating one hidden rule keeps the alias after a resumed parse.
-    _open_continuation: ($) =>
+    _quoted_name: ($) =>
+      joinedText($, choice($._name_text, $._literal_dollar), $._name_join),
+    _reference_kind: ($) => joinedText($, $._name_text, $._kind_join),
+    _quoted_unknown_reference: ($) =>
       seq(
-        $.quoted_continuation,
-        optional(alias(referenceNameText, $.reference_open_fragment)),
+        $._unknown_prefix,
+        repeat(choice($._name_text, $.line_continuation)),
+        $._unknown_open,
       ),
-    continued_variable_open: ($) => continuedOpen($, $._variable_prefix),
-    continued_environment_open: ($) => continuedOpen($, $._environment_prefix),
-    continued_cache_open: ($) => continuedOpen($, $._cache_prefix),
-    _continued_unknown_reference: ($) => continuedOpen($, $._unknown_prefix),
+    _unknown_open: () => /\{/,
     _unknown_reference: () => token(seq("$", referenceNameText, "{")),
     escape_sequence: ($) =>
       choice(
@@ -474,7 +483,7 @@ export default grammar({
       new RegExp(String.raw`\\[^A-Za-z0-9;\n${scannerCharacters}]`, "u"),
     escape_encoded: () => token(prec(1, /\\[nrt]/)),
     escape_semicolon: () => "\\;",
-    quoted_continuation: () => /\\\r?\n/,
+    line_continuation: () => /\\\r?\n/,
     _bad_escape: () => /\\[A-Za-z0-9]/,
     bracket_argument: ($) => bracket($, $.bracket_open),
     bracket_comment: ($) => bracket($, $.bracket_comment_open),
