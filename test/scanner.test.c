@@ -77,7 +77,8 @@ static void repeated_nuls_look_ahead_once_per_word(void) {
   Scanner scanner = {0};
   bool valid[TOKEN_COUNT] = {
     [INVALID_NUL_START] = true,
-    [LITERAL_NUL_START] = true
+    [LITERAL_NUL_START] = true,
+    [BAD_CONTINUATION] = true
   };
   assert(tree_sitter_cmake_external_scanner_scan(&scanner, &test.lexer, valid));
   assert(test.lexer.result_symbol == INVALID_NUL_START);
@@ -95,11 +96,12 @@ static void nested_references_share_quote_lookahead(void) {
     enum Token token;
   } cases[] = {
     {"\"ab\"", 3, INTERRUPTED_REFERENCE},
-    {"\"a#\"", 2, WORD_REF_END},
-    {"\"abc", 4, WORD_REF_END},
+    {"\"a#\"", 2, REFERENCE_END},
+    {"\"abc", 4, REFERENCE_END},
   };
   const bool valid[TOKEN_COUNT] = {
-    [WORD_REF_END] = true,
+    [REFERENCE_END] = true,
+    [BAD_CONTINUATION] = true,
     [INTERRUPTED_REFERENCE] = true
   };
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
@@ -151,31 +153,39 @@ static void reference_lookahead_ends_the_token_after_the_dollar(void) {
   }
 }
 
-static void joined_tokens_mark_only_the_first_continuation(void) {
+static void a_text_ends_before_continuations_that_do_not_join_it(void) {
+  const bool text[TOKEN_COUNT] =
+    {[TEXT_END] = true, [LAST_SLASH] = true, [UNICODE_TEXT] = true};
+  const bool name[TOKEN_COUNT] =
+    {[TEXT_END] = true, [LAST_SLASH] = true, [BAD_NAME] = true};
+  const bool kind[TOKEN_COUNT] = {[TEXT_END] = true};
   const struct {
     const char *input;
-    enum Token join;
-    bool found;
-    size_t end;
+    const bool *valid;
+    bool ends;
     size_t position;
   } cases[] = {
-    {"\\\n\\\r\n$E\\\nNV", TEXT_JOIN, true, 2, 11},
-    {"\\\n\\\r\n$E\\\nNV{v}", TEXT_JOIN, false, 2, 11},
-    {"\\\r\n\\\nx", NAME_JOIN, true, 3, 5},
-    {"\\\r\n\\\n@", NAME_JOIN, false, 3, 5},
-    {"\\\n\\\nNV{v}", KIND_JOIN, true, 2, 4},
-    {"\\\n\\\n{v}", KIND_JOIN, false, 2, 4},
+    {"\\\n\\\r\n$E\\\nNV", text, false, 11},
+    {"\\\n\\\r\n$E\\\nNV{v}", text, true, 11},
+    {"\\\n\"", text, true, 2},
+    {"\\\r\n\\\nx", name, false, 5},
+    {"\\\n\r\nx", name, false, 4},
+    {"\\\r\n\\\n@", name, true, 5},
+    {"\\\n\\\nNV{v}", kind, false, 4},
+    {"\\\n\\\n{v}", kind, true, 4},
+    {"\\", kind, false, 1},
   };
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
     Scanner scanner = {0};
     TestLexer test = test_lexer(cases[i].input, strlen(cases[i].input));
-    bool valid[TOKEN_COUNT] = {[LAST_SLASH] = cases[i].join != KIND_JOIN};
-    valid[cases[i].join] = true;
-    bool found =
-      tree_sitter_cmake_external_scanner_scan(&scanner, &test.lexer, valid);
-    assert(found == cases[i].found);
-    assert(test.position == cases[i].position && test.end == cases[i].end);
-    if (found) assert(test.lexer.result_symbol == cases[i].join);
+    bool found = tree_sitter_cmake_external_scanner_scan(
+      &scanner,
+      &test.lexer,
+      cases[i].valid
+    );
+    assert(found == cases[i].ends);
+    assert(test.position == cases[i].position);
+    if (found) assert(test.lexer.result_symbol == TEXT_END && test.end == 0);
   }
 }
 
@@ -237,7 +247,7 @@ int main(void) {
   repeated_nuls_look_ahead_once_per_word();
   nested_references_share_quote_lookahead();
   reference_lookahead_ends_the_token_after_the_dollar();
-  joined_tokens_mark_only_the_first_continuation();
+  a_text_ends_before_continuations_that_do_not_join_it();
   unquoted_continuations_consume_only_the_backslash();
   completed_items_keep_their_lookahead();
   Scanner scanner = {0};

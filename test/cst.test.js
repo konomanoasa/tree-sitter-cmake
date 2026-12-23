@@ -290,6 +290,7 @@ test("a UTF-16 buffer boundary inside a character preserves the original leaf bo
   for (const [source, type, text] of [
     ['set(x "a😀b")\n', "argument_text", "a😀b"],
     ['p("a\\\n😀\\\r\nb")', "argument_text", "a\\\n😀\\\r\nb"],
+    ['p("$\\\n\\\n😀")', "argument_text", "$\\\n\\\n😀"],
     ["set(x [[a😀b]])\n", "bracket_content", "a😀b"],
     ["#a日本😀éz\n", "comment_text", "a日本😀éz"],
     ["p(\x24{a😀b})\n", "invalid_variable_character", "😀"],
@@ -299,7 +300,9 @@ test("a UTF-16 buffer boundary inside a character preserves the original leaf bo
     ['p(a"x"\0\\😀)\n', "argument_text", "\0\\😀"],
   ]) {
     const index = source.search(/[\ud800-\udbff]/);
-    const root = parser.parse(source, null, { bufferSize: index + 2 }).rootNode;
+    const root = parser.parse((start) =>
+      source.slice(start, start <= index ? index + 1 : undefined),
+    ).rootNode;
     assert.equal(root.hasError, false, source);
     const node = root.descendantForIndex(index, index + 2);
     assert.deepEqual([node.type, node.text], [type, text], source);

@@ -28,16 +28,9 @@ const problems = {
     ["open_before_token", "_no_open", "missing_opening_parenthesis"],
     ["after_bracket", "_adjacent_argument", "missing_argument_separator"],
     ["before_bracket", "_adjacent_bracket", "missing_argument_separator"],
-    ["ref_at_word", "_word_ref_end", "missing_reference_close"],
-    ["ref_at_quote", "_quote_ref_end", "missing_reference_close"],
+    ["unclosed_ref", "_reference_end", "missing_reference_close"],
     ["unknown_ref", "_unknown_reference", "unsupported_reference"],
-    [
-      "quoted_unknown_ref",
-      "_quoted_unknown_reference",
-      "unsupported_reference",
-    ],
-    ["bad_word_name", "_bad_word_name", "invalid_variable_character"],
-    ["bad_quoted_name", "_bad_quoted_name", "invalid_variable_character"],
+    ["bad_name", "_bad_name", "invalid_variable_character"],
     ["bad_legacy_open", "bad_legacy_open", "invalid_variable_character"],
     ["bad_legacy_close", "bad_legacy_close", "invalid_variable_character"],
     ["bad_escape", "_bad_escape", "invalid_escape"],
@@ -59,10 +52,9 @@ const problems = {
 const repairableAfterNul = new Set([
   "bad_nul",
   "bad_escape",
-  "bad_word_name",
-  "bad_quoted_name",
+  "bad_name",
   "unknown_ref",
-  "ref_at_word",
+  "unclosed_ref",
 ]);
 const problemRules = {};
 for (const [outcome, rows] of Object.entries(problems)) {
@@ -84,8 +76,6 @@ for (const [outcome, rows] of Object.entries(problems)) {
 function issue($, key) {
   return field("issue", alias($[`_${key}_outcome`], $.syntax_issue));
 }
-
-const referenceNameText = /[A-Za-z0-9_.+/-]+/;
 
 const scannerCharacters = String.raw`\x00\x80-\u{10ffff}`;
 
@@ -113,12 +103,14 @@ function parentheses($) {
   );
 }
 
-function joinedText($, part, join) {
-  const continuation = seq(
-    alias(join, $.line_continuation),
-    repeat($.line_continuation),
+function continuedText($, part) {
+  return prec.right(
+    seq(
+      part,
+      repeat(seq(repeat($.line_continuation), part)),
+      optional($._text_end),
+    ),
   );
-  return prec.right(seq(part, repeat(seq(optional(continuation), part))));
 }
 
 function quotedOpen($, prefix, kind) {
@@ -137,34 +129,28 @@ function quotedOpen($, prefix, kind) {
 
 function reference($, quoted) {
   const nested = quoted ? $.quoted_reference : $.word_reference;
-  const invalidName = quoted ? "bad_quoted_name" : "bad_word_name";
-  const end = quoted ? "ref_at_quote" : "ref_at_word";
-  return seq(
-    quoted
-      ? choice(
-          quotedOpen($, $._variable_prefix),
-          quotedOpen($, $._environment_prefix, "ENV"),
-          quotedOpen($, $._cache_prefix, "CACHE"),
-          issue($, "quoted_unknown_ref"),
-        )
-      : choice(
-          field(
-            "open",
-            seq(
-              alias($._reference_dollar, "$"),
-              optional(choice("ENV", "CACHE")),
-              "{",
-            ),
-          ),
-          issue($, "unknown_ref"),
+  const open = quoted
+    ? choice(
+        quotedOpen($, $._variable_prefix),
+        quotedOpen($, $._environment_prefix, "ENV"),
+        quotedOpen($, $._cache_prefix, "CACHE"),
+      )
+    : field(
+        "open",
+        seq(
+          alias($._reference_dollar, "$"),
+          optional(choice("ENV", "CACHE")),
+          "{",
         ),
+      );
+  return seq(
+    choice(open, issue($, "unknown_ref")),
     repeat(
       choice(
         field(
           "name",
           choice(
             quoted ? alias($._quoted_name, $.variable_name) : $.variable_name,
-            alias(quoted ? $._newline : $._make_name_dollar, $.variable_name),
             alias(nested, $.variable_reference),
             $.escape_sequence,
           ),
@@ -174,7 +160,7 @@ function reference($, quoted) {
         ...(quoted
           ? [$.line_continuation, issue($, "name_cr_at_eof")]
           : [issue($, "bad_continuation")]),
-        issue($, invalidName),
+        issue($, "bad_name"),
         issue($, "escape_at_nul"),
         issue($, "bad_escape"),
         issue($, "escape_at_eof"),
@@ -183,7 +169,7 @@ function reference($, quoted) {
     choice(
       field("close", "}"),
       $._interrupted_reference,
-      issue($, end),
+      issue($, "unclosed_ref"),
       issue($, "ref_at_eof"),
     ),
   );
@@ -203,9 +189,7 @@ function argumentText($, kind) {
     ...(quoted ? [] : [$._make_reference]),
     ...(kind === "quoted" ? [] : [$._literal_nul, $._literal_tail]),
   );
-  return kind === "quoted"
-    ? joinedText($, part, $._text_join)
-    : prec.right(repeat1(part));
+  return kind === "quoted" ? continuedText($, part) : prec.right(repeat1(part));
 }
 
 function argumentParts($, kind) {
@@ -328,18 +312,14 @@ export default grammar({
     $._word_end,
     $._single_bracket,
     $._legacy_start,
-    $._word_ref_end,
-    $._quote_ref_end,
-    $._bad_word_name,
-    $._bad_quoted_name,
+    $._reference_end,
+    $._bad_name,
     $._reference_dollar,
     $._variable_prefix,
     $._environment_prefix,
     $._cache_prefix,
     $._unknown_prefix,
-    $._text_join,
-    $._name_join,
-    $._kind_join,
+    $._text_end,
     $._last_slash,
     $._bad_continuation,
     $._eof_boundary,
@@ -436,11 +416,10 @@ export default grammar({
     unquoted_text: ($) => argumentText($, "unquoted"),
     quoted_text: ($) => argumentText($, "quoted"),
     legacy_text: ($) => argumentText($, "legacy"),
+    // Keep argument lists above the 64-symbol threshold for dense parse tables.
+    _lone_bracket: ($) => seq($._single_bracket, alias("[", $.argument_text)),
     unquoted_argument: ($) =>
-      choice(
-        seq($._single_bracket, alias("[", $.argument_text)),
-        argumentParts($, "unquoted"),
-      ),
+      choice($._lone_bracket, argumentParts($, "unquoted")),
     bad_legacy_open: ($) => field("open", alias($._bad_legacy_quote, '"')),
     bad_legacy_close: ($) => field("close", alias($._bad_legacy_quote, '"')),
     legacy_quoted: ($) =>
@@ -458,20 +437,21 @@ export default grammar({
       ),
     word_reference: ($) => reference($, false),
     quoted_reference: ($) => reference($, true),
-    _name_text: () => referenceNameText,
+    _name_text: () => /[A-Za-z0-9_.+/-]+/,
     variable_name: ($) =>
-      prec.right(repeat1(choice($._name_text, $._literal_dollar))),
+      prec.right(
+        repeat1(choice($._name_text, $._literal_dollar, $._make_name_dollar)),
+      ),
     _quoted_name: ($) =>
-      joinedText($, choice($._name_text, $._literal_dollar), $._name_join),
-    _reference_kind: ($) => joinedText($, $._name_text, $._kind_join),
-    _quoted_unknown_reference: ($) =>
+      continuedText($, choice($._name_text, $._literal_dollar, $._newline)),
+    _reference_kind: ($) => continuedText($, $._name_text),
+    _unknown_reference: ($) =>
       seq(
         $._unknown_prefix,
         repeat(choice($._name_text, $.line_continuation)),
         $._unknown_open,
       ),
     _unknown_open: () => /\{/,
-    _unknown_reference: () => token(seq("$", referenceNameText, "{")),
     escape_sequence: ($) =>
       choice(
         $.escape_identity,

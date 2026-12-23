@@ -328,3 +328,14 @@ test("editing the opening brace moves preceding continuations into and out of th
     ["x", "{x", []],
   ]);
 });
+
+test("a text or name reused by an unrelated edit still joins across its continuations", () => {
+  verifyEdits('p("a\\\n\x24{b}")', [
+    ["b", "c", []],
+    ["{", "", []],
+  ]);
+  verifyEdits('p("\x24{\\\na\\\n\\\n}")', [
+    ["{", "{@", ["invalid_variable_character"]],
+    ["}", "b}", ["invalid_variable_character"]],
+  ]);
+});

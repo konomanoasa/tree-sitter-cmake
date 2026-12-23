@@ -201,58 +201,48 @@ static bool scan_reference_prefix(TSLexer *lexer, const bool *valid) {
   bool quoted = valid[VARIABLE_PREFIX];
   enum Token token = read_reference_prefix(lexer, quoted);
   if (token == TOKEN_COUNT) return false;
-  if (!quoted) {
-    if (token == UNKNOWN_PREFIX) return false;
-    token = REFERENCE_DOLLAR;
-  }
-  return valid[token] && emit(lexer, token);
+  if (!quoted && token != UNKNOWN_PREFIX) token = REFERENCE_DOLLAR;
+  return emit(lexer, token);
 }
 
-static bool scan_join(TSLexer *lexer, const bool *valid) {
-  lexer->mark_end(lexer);
+static bool continues_text(TSLexer *lexer, const bool *valid) {
   while (lexer->lookahead == '\\') {
     advance(lexer);
     if (!consume_newline(lexer)) return false;
   }
   const int32_t c = lexer->lookahead;
-  if (valid[KIND_JOIN])
-    return reference_tag_character(c) && emit(lexer, KIND_JOIN);
   if (c == '$') {
     advance(lexer);
-    if (read_reference_prefix(lexer, true) != TOKEN_COUNT) return false;
-  } else if (valid[NAME_JOIN]) {
-    if (!reference_tag_character(c)) return false;
-  } else if (c == '"' || c == 0 || !take_character(lexer)) {
-    return false;
+    return read_reference_prefix(lexer, true) == TOKEN_COUNT;
   }
-  return emit(lexer, valid[NAME_JOIN] ? NAME_JOIN : TEXT_JOIN);
+  if (valid[UNICODE_TEXT]) return c != '"' && c != 0 && take_character(lexer);
+  return reference_tag_character(c) || consume_newline(lexer);
 }
 
 static bool
-invalid_name_character(const Scanner *scanner, int32_t c, bool quoted) {
+invalid_name_character(const Scanner *scanner, int32_t c, bool in_word) {
   if (scanner->word == IN_MAKE_NAME && (c == '(' || c == ')')) return true;
   return !invalid_input(c) &&
     !reference_tag_character(c) &&
     c != '$' &&
     c != '}' &&
     c != '\\' &&
-    (quoted ? c != '"' && c != '\n' : !word_boundary(c));
+    (in_word ? !word_boundary(c) : c != '"' && c != '\n');
 }
 
-static bool scan_invalid_name(Scanner *scanner, TSLexer *lexer, bool quoted) {
-  const enum Token token = quoted ? BAD_QUOTED_NAME : BAD_WORD_NAME;
+static bool scan_invalid_name(Scanner *scanner, TSLexer *lexer, bool in_word) {
   bool content = false;
   do {
     int32_t c = lexer->lookahead;
     if (high_surrogate(c)) {
       if (!take_pair(lexer))
-        return content ? emit(lexer, token) : scan_invalid_bytes(lexer);
+        return content ? emit(lexer, BAD_NAME) : scan_invalid_bytes(lexer);
     } else {
       if (scanner->word == IN_MAKE_NAME && c == ')')
         scanner->word = LEGACY_WORD;
       advance(lexer);
       if (c == '\r' && lexer->lookahead == '\n')
-        return content && emit(lexer, token);
+        return content && emit(lexer, BAD_NAME);
     }
     lexer->mark_end(lexer);
     if (c == '\r' && !content && lexer->eof(lexer))
@@ -261,9 +251,9 @@ static bool scan_invalid_name(Scanner *scanner, TSLexer *lexer, bool quoted) {
   } while (
     !lexer->eof(lexer) &&
     (high_surrogate(lexer->lookahead) ||
-      invalid_name_character(scanner, lexer->lookahead, quoted))
+      invalid_name_character(scanner, lexer->lookahead, in_word))
   );
-  return emit_before_character(lexer, token);
+  return emit_before_character(lexer, BAD_NAME);
 }
 
 static bool consume_make_reference(TSLexer *lexer) {
@@ -307,7 +297,8 @@ static bool continues_word(TSLexer *lexer) {
   if (lexer->lookahead != '\\') return !word_boundary(lexer->lookahead);
   advance(lexer);
   if (lexer->eof(lexer)) return false;
-  return !consume_newline(lexer);
+  if (lexer->lookahead == '\r') advance(lexer);
+  return lexer->lookahead != '\n';
 }
 
 static bool legacy_at_nul(Scanner *scanner, TSLexer *lexer, bool in_word) {
@@ -342,14 +333,12 @@ static bool starts_legacy_quote(Scanner *scanner, TSLexer *lexer) {
 }
 
 static bool
-scan_reference_quote(Scanner *scanner, TSLexer *lexer, const bool *valid) {
+scan_reference_quote(Scanner *scanner, TSLexer *lexer, bool in_word) {
   if (scanner->word == AT_LEGACY_DELIMITER)
     return emit(lexer, INTERRUPTED_REFERENCE);
-  if (valid[WORD_REF_END]) {
-    if (!starts_legacy_quote(scanner, lexer)) return emit(lexer, WORD_REF_END);
-  } else if (scanner->word != LEGACY_WORD) {
-    return emit(lexer, QUOTE_REF_END);
-  }
+  bool legacy = in_word ? starts_legacy_quote(scanner, lexer)
+                        : scanner->word == LEGACY_WORD;
+  if (!legacy) return emit(lexer, REFERENCE_END);
   scanner->word = AT_LEGACY_DELIMITER;
   return emit(lexer, INTERRUPTED_REFERENCE);
 }
@@ -385,6 +374,18 @@ static bool scan_make(Scanner *scanner, TSLexer *lexer, const bool *valid) {
   return literal_tail(scanner, valid) && emit(lexer, LITERAL_TAIL);
 }
 
+static bool scan_dollar(Scanner *scanner, TSLexer *lexer, const bool *valid) {
+  advance(lexer);
+  lexer->mark_end(lexer);
+  if (
+    literal_tail(scanner, valid) ||
+    lexer->lookahead == '(' ||
+    (valid[MAKE_NAME_DOLLAR] && lexer->eof(lexer))
+  )
+    return scan_make(scanner, lexer, valid);
+  return scan_reference_prefix(lexer, valid);
+}
+
 static bool scan_nul(Scanner *scanner, TSLexer *lexer, const bool *valid) {
   if (valid[NUL]) {
     do {
@@ -393,12 +394,10 @@ static bool scan_nul(Scanner *scanner, TSLexer *lexer, const bool *valid) {
     return emit(lexer, NUL);
   }
   lexer->mark_end(lexer);
-  bool in_word =
-    valid[WORD_END] || valid[LITERAL_NUL_START] || valid[WORD_REF_END];
-  if (legacy_at_nul(scanner, lexer, in_word)) {
-    if (valid[WORD_REF_END] || valid[QUOTE_REF_END]) {
+  if (legacy_at_nul(scanner, lexer, valid[BAD_CONTINUATION])) {
+    if (valid[REFERENCE_END]) {
       scanner->word = LEGACY_WORD;
-      return emit(lexer, valid[WORD_REF_END] ? WORD_REF_END : QUOTE_REF_END);
+      return emit(lexer, REFERENCE_END);
     }
     if (valid[LITERAL_NUL_START]) {
       scanner->word = AFTER_NUL;
@@ -409,15 +408,19 @@ static bool scan_nul(Scanner *scanner, TSLexer *lexer, const bool *valid) {
 }
 
 static bool scan_slash(Scanner *scanner, TSLexer *lexer, const bool *valid) {
-  advance(lexer);
   lexer->mark_end(lexer);
-  if (valid[KIND_JOIN])
-    return consume_newline(lexer) && scan_join(lexer, valid);
-  if (lexer->eof(lexer)) return emit(lexer, LAST_SLASH);
+  advance(lexer);
+  bool carriage_return = lexer->lookahead == '\r';
+  if (valid[TEXT_END] && (carriage_return || lexer->lookahead == '\n')) {
+    return consume_newline(lexer) &&
+      !continues_text(lexer, valid) &&
+      emit(lexer, TEXT_END);
+  }
+  lexer->mark_end(lexer);
+  if (lexer->eof(lexer)) return valid[LAST_SLASH] && emit(lexer, LAST_SLASH);
   bool literal = literal_tail(scanner, valid);
   if (lexer->lookahead < 0 || lexer->lookahead >= 0x80) {
-    bool name = valid[BAD_QUOTED_NAME] || valid[BAD_WORD_NAME];
-    if (!take_character(lexer) || name)
+    if (!take_character(lexer) || valid[BAD_NAME])
       return valid[ESCAPE_PREFIX] && emit(lexer, ESCAPE_PREFIX);
     lexer->mark_end(lexer);
     if (literal) return emit(lexer, LITERAL_TAIL);
@@ -431,11 +434,8 @@ static bool scan_slash(Scanner *scanner, TSLexer *lexer, const bool *valid) {
       return emit(lexer, SLASH_BEFORE_NUL);
     return valid[ESCAPE_PREFIX] && emit(lexer, ESCAPE_PREFIX);
   }
-  bool carriage_return = lexer->lookahead == '\r';
-  if (consume_newline(lexer)) {
-    if (valid[BAD_CONTINUATION]) return emit(lexer, BAD_CONTINUATION);
-    return (valid[TEXT_JOIN] || valid[NAME_JOIN]) && scan_join(lexer, valid);
-  }
+  if (consume_newline(lexer))
+    return valid[BAD_CONTINUATION] && emit(lexer, BAD_CONTINUATION);
   if (!literal) return false;
   if (!carriage_return) advance(lexer);
   lexer->mark_end(lexer);
@@ -606,16 +606,16 @@ bool tree_sitter_cmake_external_scanner_scan(
   if (c == 0 && (valid[NUL] || valid[INVALID_NUL_START]))
     return scan_nul(scanner, lexer, valid);
   if (valid[BRACKET_CLOSE]) return scan_bracket_body(scanner, lexer);
-  bool quoted_name = valid[BAD_QUOTED_NAME];
+  bool in_word = valid[BAD_CONTINUATION];
   if (
-    (quoted_name || valid[BAD_WORD_NAME]) &&
-    (high_surrogate(c) || invalid_name_character(scanner, c, quoted_name))
+    valid[BAD_NAME] &&
+    (high_surrogate(c) || invalid_name_character(scanner, c, in_word))
   )
-    return scan_invalid_name(scanner, lexer, quoted_name);
-  if (high_surrogate(c) && valid[INVALID_BYTES]) {
-    if (!take_pair(lexer)) return scan_invalid_bytes(lexer);
-    if (valid[UNICODE_TEXT]) return emit_before_character(lexer, UNICODE_TEXT);
-    return valid[BAD_COMMAND_WORD] && emit(lexer, BAD_COMMAND_WORD);
+    return scan_invalid_name(scanner, lexer, in_word);
+  if (high_surrogate(c) && (valid[INVALID_BYTES] || valid[UNICODE_TEXT])) {
+    if (take_pair(lexer))
+      return valid[UNICODE_TEXT] && emit_before_character(lexer, UNICODE_TEXT);
+    return valid[INVALID_BYTES] && scan_invalid_bytes(lexer);
   }
   if (c == '"') {
     if (valid[BAD_LEGACY_QUOTE] && scanner->word == AT_LEGACY_DELIMITER) {
@@ -624,34 +624,19 @@ bool tree_sitter_cmake_external_scanner_scan(
       return emit(lexer, BAD_LEGACY_QUOTE);
     }
     if (valid[INTERRUPTED_REFERENCE])
-      return scan_reference_quote(scanner, lexer, valid);
+      return scan_reference_quote(scanner, lexer, in_word);
   }
-  if (valid[WORD_REF_END] && word_boundary(c)) return emit(lexer, WORD_REF_END);
+  if (valid[REFERENCE_END] && in_word && word_boundary(c))
+    return emit(lexer, REFERENCE_END);
   if (valid[WORD_END] && word_boundary(c))
     return scan_word_end(scanner, lexer, valid);
   if (valid[UNICODE_TEXT] && unicode(c)) {
     advance_while(lexer, unicode);
     return emit_before_character(lexer, UNICODE_TEXT);
   }
-  if (
-    c == '$' &&
-    (valid[VARIABLE_PREFIX] ||
-      valid[REFERENCE_DOLLAR] ||
-      valid[MAKE_REFERENCE] ||
-      valid[MAKE_NAME_DOLLAR] ||
-      valid[LITERAL_TAIL])
-  ) {
-    advance(lexer);
-    lexer->mark_end(lexer);
-    if (
-      literal_tail(scanner, valid) ||
-      lexer->lookahead == '(' ||
-      (valid[MAKE_NAME_DOLLAR] && lexer->eof(lexer))
-    )
-      return scan_make(scanner, lexer, valid);
-    return scan_reference_prefix(lexer, valid);
-  }
-  if (c == '\\' && (valid[LAST_SLASH] || valid[KIND_JOIN]))
+  if (c == '$' && (valid[VARIABLE_PREFIX] || valid[REFERENCE_DOLLAR]))
+    return scan_dollar(scanner, lexer, valid);
+  if (c == '\\' && (valid[LAST_SLASH] || valid[TEXT_END]))
     return scan_slash(scanner, lexer, valid);
   if (c == '\r' && valid[NO_OPEN]) {
     lexer->mark_end(lexer);

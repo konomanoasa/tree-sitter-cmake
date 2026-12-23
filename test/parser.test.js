@@ -344,6 +344,17 @@ test("EOF distinguishes repairable legacy prefixes and CRLF from terminated erro
       remaining: [],
     },
     {
+      source: 'p(a\0"$BAD{x}',
+      suffix: '")',
+      issues: [
+        "unexpected_nul",
+        "unsupported_reference",
+        "missing_closing_quote",
+        "missing_closing_parenthesis",
+      ],
+      remaining: [],
+    },
+    {
       source: "p(a\0\0x\0$(n",
       suffix: "))",
       issues: [
@@ -406,6 +417,7 @@ test("EOF distinguishes repairable legacy prefixes and CRLF from terminated erro
     "p(a\0$(n-",
     'p("\0\\q',
     'p(a"q\0#',
+    'p("\0$BAD{x}',
     'p("\x24{a\rb}")',
     "p(\x24{a$(n-",
   ]) {
@@ -423,6 +435,9 @@ test("EOF distinguishes repairable legacy prefixes and CRLF from terminated erro
     ['if"\0', "incomplete_syntax"],
     ['if"\0\n', "invalid_syntax"],
     ['if "\0', "invalid_syntax"],
+    ["\0\\", "incomplete_syntax"],
+    ["\0\\\n", "invalid_syntax"],
+    ["\0\\\r\n", "invalid_syntax"],
   ]) {
     const root = createParser().parse(source).rootNode;
     assert.equal(root.hasError, false);
