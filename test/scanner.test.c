@@ -59,6 +59,7 @@ static TestLexer test_lexer(const char *input, size_t length) {
 static void scanner_state_round_trips(void) {
   Scanner *scanner = tree_sitter_cmake_external_scanner_create();
   char buffer[TREE_SITTER_SERIALIZATION_BUFFER_SIZE];
+  assert(tree_sitter_cmake_external_scanner_serialize(scanner, buffer) == 0);
   scanner->equals = 1025;
   scanner->word = AFTER_NUL;
   unsigned length =
@@ -252,9 +253,9 @@ int main(void) {
   completed_items_keep_their_lookahead();
   Scanner scanner = {0};
   TestLexer test = test_lexer("m\n", 2);
-  bool valid[TOKEN_COUNT] = {[NEXT_TOKEN] = true};
+  bool valid[TOKEN_COUNT] = {[NEXT_CALL] = true};
   assert(tree_sitter_cmake_external_scanner_scan(&scanner, &test.lexer, valid));
-  assert(test.lexer.result_symbol == NEXT_TOKEN);
+  assert(test.lexer.result_symbol == NEXT_CALL);
   seek(&test, 1);
   assert(
     !tree_sitter_cmake_external_scanner_scan(&scanner, &test.lexer, valid)

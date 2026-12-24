@@ -80,6 +80,89 @@ endif()
       name: (identifier))))
 
 ==================
+Block commands without an opening parenthesis keep their roles
+==================
+
+if
+p()
+else
+while
+endif
+q()
+
+---
+
+(source_file
+  (if_block
+    open: (command_invocation
+      name: (identifier)
+      issue: (syntax_issue
+        (invalid_syntax
+          (missing_opening_parenthesis))))
+    body: (command_invocation
+      name: (identifier))
+    branch: (else_clause
+      open: (command_invocation
+        name: (identifier)
+        issue: (syntax_issue
+          (invalid_syntax
+            (missing_opening_parenthesis))))
+      body: (while_block
+        open: (command_invocation
+          name: (identifier)
+          issue: (syntax_issue
+            (invalid_syntax
+              (missing_opening_parenthesis))))
+        issue: (syntax_issue
+          (invalid_syntax
+            (missing_endwhile)))))
+    close: (command_invocation
+      name: (identifier)
+      issue: (syntax_issue
+        (invalid_syntax
+          (missing_opening_parenthesis)))))
+  (command_invocation
+    name: (identifier)))
+
+==================
+A quote or a backslash directly after a block command keeps its role
+==================
+
+if"a(b"
+else\
+endif()
+
+---
+
+(source_file
+  (if_block
+    open: (command_invocation
+      name: (identifier)
+      issue: (syntax_issue
+        (invalid_syntax
+          (missing_opening_parenthesis))))
+    issue: (syntax_issue
+      (invalid_syntax
+        (unexpected_command_token
+          (quoted_argument
+            (argument_text)))))
+    branch: (else_clause
+      open: (command_invocation
+        name: (identifier)
+        issue: (syntax_issue
+          (invalid_syntax
+            (missing_opening_parenthesis))))
+      issue: (syntax_issue
+        (invalid_syntax
+          (unexpected_command_token
+            (unquoted_argument
+              issue: (syntax_issue
+                (invalid_syntax
+                  (invalid_escape))))))))
+    close: (command_invocation
+      name: (identifier))))
+
+==================
 An unexpected end retains its call inside a matched definition
 ==================
 

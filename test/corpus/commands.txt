@@ -40,6 +40,34 @@ a() b()
     name: (identifier)))
 
 ==================
+Only a call on the same line lacks a line ending before it
+==================
+
+p())
+q() "x" r()
+
+---
+
+(source_file
+  (command_invocation
+    name: (identifier))
+  issue: (syntax_issue
+    (invalid_syntax
+      (unexpected_command_token)))
+  (command_invocation
+    name: (identifier))
+  issue: (syntax_issue
+    (invalid_syntax
+      (unexpected_command_token
+        (quoted_argument
+          (argument_text)))))
+  issue: (syntax_issue
+    (invalid_syntax
+      (missing_line_ending)))
+  (command_invocation
+    name: (identifier)))
+
+==================
 Invalid command text retains its lexical boundary
 ==================
 
@@ -84,9 +112,6 @@ q $y
     name: (identifier))
   issue: (syntax_issue
     (invalid_syntax
-      (missing_line_ending)))
-  issue: (syntax_issue
-    (invalid_syntax
       (unexpected_command_token
         (unquoted_argument
           (argument_text)))))
@@ -95,9 +120,6 @@ q $y
     issue: (syntax_issue
       (invalid_syntax
         (missing_opening_parenthesis))))
-  issue: (syntax_issue
-    (invalid_syntax
-      (missing_line_ending)))
   issue: (syntax_issue
     (invalid_syntax
       (unexpected_command_token

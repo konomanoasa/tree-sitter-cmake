@@ -100,6 +100,22 @@ const cases = [
     ],
   },
   {
+    source: "if x\np(\x24{a\\é})\nendif\n",
+    expected: [
+      ["keyword.conditional", "if"],
+      ["function.call", "x"],
+      ["function.call", "p"],
+      ["punctuation.bracket", "("],
+      ["punctuation.special", "$"],
+      ["punctuation.special", "{"],
+      ["variable", "a"],
+      ["string.escape", "\\"],
+      ["punctuation.special", "}"],
+      ["punctuation.bracket", ")"],
+      ["keyword.conditional", "endif"],
+    ],
+  },
+  {
     source: 'p("a\\\nb\\\n$EN\\\nV{na\\\r\nme}$BA\\\nD{bad}$\\\n{n}")',
     expected: [
       ["function.call", "p"],

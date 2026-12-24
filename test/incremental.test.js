@@ -74,6 +74,40 @@ test("a closer moves from an orphan to its enclosing loop after the opener chang
   ]);
 });
 
+test("typing the name of a closing command ends its loop before the parentheses exist", () => {
+  verifyEdits("foreach(x)\nendforeac\nq()", [
+    ["endforeac", "endforeach", ["missing_opening_parenthesis"]],
+    ["endforeach", "endforeach()", []],
+    ["endforeach()", "endforeach_x()", ["missing_endforeach"]],
+    ["\nq()", "", ["missing_endforeach"]],
+    ["_x()", "", ["missing_opening_parenthesis"]],
+    [
+      "foreach(x)\n",
+      "",
+      ["unexpected_block_command", "missing_opening_parenthesis"],
+    ],
+  ]);
+});
+
+test("an isolated NUL around a call never changes how its other tokens are read", () => {
+  verifyEdits("p (a)\nq()", [
+    ["p ", "p \0", ["unexpected_nul"]],
+    ["(a)", "(a) \0", ["unexpected_nul", "unexpected_nul"]],
+    [
+      "\nq",
+      "\0q",
+      [
+        "unexpected_nul",
+        "unexpected_command_token",
+        "unexpected_nul",
+        "unexpected_command_token",
+      ],
+    ],
+    ["\0q", " q", ["unexpected_nul", "unexpected_nul", "missing_line_ending"]],
+    [" q", "\nq", ["unexpected_nul", "unexpected_nul"]],
+  ]);
+});
+
 test("switching a bracket comment to a line comment exposes the following command", () => {
   verifyEdits("#[[\np()\n]]\nq()", [
     ["#[[", "# [", ["unexpected_command_token"]],
@@ -207,7 +241,6 @@ test("repairing a broken command word restores its call without affecting the ne
   ]);
   const unfinishedQuote = [
     "missing_opening_parenthesis",
-    "missing_line_ending",
     "unexpected_command_token",
     "unexpected_nul",
     "missing_closing_quote",
@@ -327,6 +360,32 @@ test("editing the opening brace moves preceding continuations into and out of th
     ["{", "", []],
     ["x", "{x", []],
   ]);
+});
+
+test("adding the first argument of a file does not reread the long comment behind it", () => {
+  const comment = `#[[${"text ".repeat(200)}]]\n`;
+  const next = `p(a)\n${comment}`;
+  const parser = createParser();
+  const tree = parser.parse(`p()\n${comment}`);
+  tree.edit({
+    startIndex: 2,
+    oldEndIndex: 2,
+    newEndIndex: 3,
+    startPosition: { row: 0, column: 2 },
+    oldEndPosition: { row: 0, column: 2 },
+    newEndPosition: { row: 0, column: 3 },
+  });
+  const commentStart = next.indexOf("#[[");
+  let reread = 0;
+  const edited = parser.parse((index) => {
+    if (index > commentStart && index < next.length) reread += 1;
+    return next[index] ?? null;
+  }, tree);
+  assert.equal(reread, 0);
+  assert.deepEqual(
+    snapshot(edited.rootNode),
+    snapshot(parser.parse(next).rootNode),
+  );
 });
 
 test("a text or name reused by an unrelated edit still joins across its continuations", () => {

@@ -24,6 +24,10 @@ test("invalid UTF-8 retains its byte range and independent syntax issues", () =>
       ['p("\\', 'z")'],
       ['p(k"a\0\\', 'z")'],
       ["", "\np()"],
+      ["p()", "\nq()"],
+      ["p ", "(a)\nq()"],
+      ["#[[c]] ", "\nq()"],
+      ["if() ", " p()\nendif()", "(missing_line_ending [0, 8] - [0, 8]"],
       ["a", "b\np()", "(unexpected_command_token [0, 0] - [0, 4]"],
       ["", "xyz\np()", "(unexpected_command_token [0, 0] - [0, 5]"],
     ]) {
@@ -160,6 +164,7 @@ test("field lookup returns only direct children across aliased calls, references
     'p("\x24{a@}" \x24{\x24{x@}b:} k"\x24{n}" )',
     'p(\x24{a"b"c} a"\x24{n"x})',
     "p(\x24{a\0\\q",
+    "p()#[[\0]]\nif()#[[\0]]\nendif()#[[\0",
   ]) {
     const root = parser.parse(source).rootNode;
     assert.equal(root.hasError, false);

@@ -40,6 +40,7 @@
   (escape_identity)
   (escape_encoded)
   (escape_semicolon)
+  (escape_prefix)
 ] @string.escape
 
 (quoted_argument

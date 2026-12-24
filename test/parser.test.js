@@ -449,6 +449,70 @@ test("EOF distinguishes repairable legacy prefixes and CRLF from terminated erro
   }
 });
 
+test("a misplaced closing or branching command is incomplete only while its name can still grow", () => {
+  for (const [source, reason, outcome] of [
+    ["endif", "unexpected_block_command", "incomplete_syntax"],
+    ["endif ", "unexpected_block_command", "invalid_syntax"],
+    ['endif"x', "unexpected_block_command", "invalid_syntax"],
+    ["if()\nelse()\nelse", "branch_after_else", "incomplete_syntax"],
+    ["if()\nelse()\nelse(", "branch_after_else", "invalid_syntax"],
+    ["while()\nif()\nendwhile", "missing_endif", "incomplete_syntax"],
+    ['while()\nif()\nendwhile"x', "missing_endif", "incomplete_syntax"],
+    ["while()\nif()\nendwhile ", "missing_endif", "invalid_syntax"],
+  ]) {
+    const root = createParser().parse(source).rootNode;
+    assert.equal(root.hasError, false);
+    const reasons = root.descendantsOfType(reason);
+    assert.deepEqual(
+      reasons.map((node) => node.parent?.type),
+      [outcome],
+      source,
+    );
+  }
+});
+
+test("a NUL between the tokens of a call line adds only its own issue", () => {
+  for (const { source, call, issues } of [
+    { source: "p()\0\nq()", call: "p()", issues: [["unexpected_nul", 3, 4]] },
+    {
+      source: "p \0(a)\nq()",
+      call: "p \0(a)",
+      issues: [["unexpected_nul", 2, 3]],
+    },
+    {
+      source: "p() \0 q()",
+      call: "p()",
+      issues: [
+        ["unexpected_nul", 4, 5],
+        ["missing_line_ending", 6, 6],
+      ],
+    },
+    {
+      source: "p \0\nq()",
+      call: "p \0",
+      issues: [
+        ["unexpected_nul", 2, 3],
+        ["missing_opening_parenthesis", 3, 3],
+      ],
+    },
+  ]) {
+    const root = createParser().parse(source).rootNode;
+    assert.equal(root.hasError, false);
+    assert.equal(root.firstNamedChild?.text, call, JSON.stringify(source));
+    assert.deepEqual(
+      root
+        .descendantsOfType("syntax_issue")
+        .map((node) => [
+          node.firstNamedChild?.firstNamedChild?.type,
+          node.startIndex,
+          node.endIndex,
+        ]),
+      issues,
+      JSON.stringify(source),
+    );
+  }
+});
+
 test("an unexpected word keeps embedded NULs and never promotes its identifier fragments to calls", () => {
   for (const { word, nuls } of [
     { word: 'x\0"q y"', nuls: [] },

@@ -24,7 +24,7 @@ const problems = {
     ]),
   ],
   invalid_syntax: [
-    ["line_end", "_next_token", "missing_line_ending"],
+    ["line_end", "_next_call", "missing_line_ending"],
     ["open_before_token", "_no_open", "missing_opening_parenthesis"],
     ["after_bracket", "_adjacent_argument", "missing_argument_separator"],
     ["before_bracket", "_adjacent_bracket", "missing_argument_separator"],
@@ -49,22 +49,24 @@ const problems = {
   ],
 };
 
-const repairableAfterNul = new Set([
+const repairableAtEof = new Set([
   "bad_nul",
   "bad_escape",
   "bad_name",
   "unknown_ref",
   "unclosed_ref",
+  "late_branch",
+  "stray_block",
 ]);
 const problemRules = {};
 for (const [outcome, rows] of Object.entries(problems)) {
   for (const [key, tokenName, reason] of rows) {
     const reasonRule = `_${key}_reason`;
     const pendingRule = `_${key}_pending`;
-    const repairable = repairableAfterNul.has(key);
+    const repairable = repairableAtEof.has(key);
     problemRules[reasonRule] = ($) => alias($[tokenName], $[reason]);
     if (repairable)
-      problemRules[pendingRule] = ($) => seq($[reasonRule], $._pending_legacy);
+      problemRules[pendingRule] = ($) => seq($[reasonRule], $._repairable);
     problemRules[`_${key}_outcome`] = ($) =>
       choice(
         alias($[reasonRule], $[outcome]),
@@ -156,7 +158,7 @@ function reference($, quoted) {
           ),
         ),
         ...inputIssues($),
-        alias($._escape_prefix, $.escape_prefix),
+        $.escape_prefix,
         ...(quoted
           ? [$.line_continuation, issue($, "name_cr_at_eof")]
           : [issue($, "bad_continuation")]),
@@ -199,7 +201,7 @@ function argumentParts($, kind) {
     alias($[`${kind}_text`], $.argument_text),
     alias(quoted ? $.quoted_reference : $.word_reference, $.variable_reference),
     $.escape_sequence,
-    alias($._escape_prefix, $.escape_prefix),
+    $.escape_prefix,
     ...(kind === "quoted" ? [$.line_continuation] : []),
   );
   const problem = choice(
@@ -217,11 +219,15 @@ function argumentParts($, kind) {
   );
 }
 
-function blockCall($, name) {
+function call($, name) {
   return seq(
-    field("name", alias(name, $.identifier)),
-    repeat($._space),
-    parentheses($),
+    field("name", name),
+    repeat(choice($._space, $._isolated_issues)),
+    choice(
+      parentheses($),
+      issue($, "open_at_eof"),
+      issue($, "open_before_token"),
+    ),
   );
 }
 
@@ -229,37 +235,44 @@ function invocation($, word) {
   return alias($[`${word}_call`], $.command_invocation);
 }
 
-function item($, inBody) {
-  const call = $.command_invocation;
+function bodyNode(node) {
+  return field("body", node);
+}
+
+function plainItem($, own = (node) => node) {
   return choice(
-    $._space,
-    $._newline,
-    $._line_comment,
+    $._layout,
+    $._checked_name,
+    ...blocks.map(([, node]) => own($[node])),
+  );
+}
+
+function issueItem($, own = (node) => node) {
+  return choice(
     seq($.bracket_comment, $._line_end),
-    seq(inBody ? field("body", call) : call, $._line_end),
-    ...blocks.map(([, node]) =>
-      inBody ? field("body", $[node]) : alias($[node], $[node]),
-    ),
-    seq(issue($, "stray_block"), $._line_end),
-    seq(issue($, "late_branch"), $._line_end),
-    seq($._isolated_input, repeat1(choice(...inputIssues($)))),
+    seq(own($.command_invocation), $._line_end),
+    $._misplaced_line,
+    $._isolated_issues,
     issue($, "stray"),
   );
 }
 
-function clause($, word) {
-  return seq(
-    field("open", invocation($, word)),
-    $._line_end,
-    repeat($._body_item),
-  );
+function openingLine($, word) {
+  return seq(field("open", invocation($, word)), $._line_end);
+}
+
+function clause($, line) {
+  return seq(line, repeat($._body_item));
 }
 
 const keywordRules = Object.fromEntries(
   keywords.map((word) => [
     `${word}_call`,
-    ($) => blockCall($, $[`_kw_${word}`]),
+    ($) => call($, alias($[`_kw_${word}`], $.identifier)),
   ]),
+);
+const openingRules = Object.fromEntries(
+  blocks.map(([word]) => [`_${word}_line`, ($) => openingLine($, word)]),
 );
 const blockRules = Object.fromEntries(
   blocks.map(([word, node]) => [
@@ -267,7 +280,7 @@ const blockRules = Object.fromEntries(
     ($) => {
       const end = `end${word}`;
       return seq(
-        clause($, word),
+        clause($, $[`_${word}_line`]),
         ...(word === "if"
           ? [
               repeat(field("branch", $.elseif_clause)),
@@ -305,7 +318,7 @@ export default grammar({
     $._make_reference,
     $._make_name_dollar,
     $._slash_before_nul,
-    $._escape_prefix,
+    $.escape_prefix,
     $._unicode_escape,
     $._adjacent_bracket,
     $._adjacent_argument,
@@ -323,7 +336,7 @@ export default grammar({
     $._last_slash,
     $._bad_continuation,
     $._eof_boundary,
-    $._next_token,
+    $._next_call,
     $._no_open,
     ...keywords.map((word) => $[`_kw_${word}`]),
     $._block_boundary,
@@ -331,50 +344,54 @@ export default grammar({
     $._orphan_name,
     $._late_branch_name,
     $._bad_command_word,
-    $._unfinished_name_start,
+    $._checked_name,
     $._isolated_input,
     $._name_cr_at_eof,
-    $._pending_legacy,
+    $._repairable,
     $._interrupted_reference,
     $._bad_legacy_quote,
     $._recovery,
   ],
   rules: {
-    source_file: ($) => repeat($._item),
+    source_file: ($) => seq(repeat($._item_run), repeat($._plain_item)),
     _invalid_nul: ($) => seq($._invalid_nul_start, $._nul),
     _literal_nul: ($) => seq($._literal_nul_start, $._nul),
-    _item: ($) => item($, false),
-    _body_item: ($) => item($, true),
+    _item_run: ($) => seq(repeat($._plain_item), issueItem($)),
+    _plain_item: ($) => plainItem($),
+    _body_item: ($) => choice(plainItem($, bodyNode), issueItem($, bodyNode)),
 
     _stray_block_call: ($) => invocation($, "orphan"),
-    orphan_call: ($) => blockCall($, $._orphan_name),
+    orphan_call: ($) => call($, alias($._orphan_name, $.identifier)),
     _late_branch_call: ($) => invocation($, "late"),
-    late_call: ($) => blockCall($, $._late_branch_name),
+    late_call: ($) => call($, alias($._late_branch_name, $.identifier)),
     ...keywordRules,
+    ...openingRules,
+    _layout: ($) => choice($._blank, $._line_comment),
+    _blank: ($) => choice($._space, $._newline),
+    _misplaced_line: ($) =>
+      seq(
+        choice(issue($, "stray_block"), issue($, "late_branch")),
+        $._line_end,
+      ),
+    _stray_word: ($) => seq($._bad_command_word, $.unquoted_argument),
     ...blockRules,
-    elseif_clause: ($) => clause($, "elseif"),
-    else_clause: ($) => clause($, "else"),
+    elseif_clause: ($) => clause($, openingLine($, "elseif")),
+    else_clause: ($) => clause($, openingLine($, "else")),
     _line_end: ($) =>
       seq(
-        repeat(choice($._space, $.bracket_comment)),
+        repeatWithIssues(
+          choice($._space, $.bracket_comment),
+          choice($._isolated_issues, issue($, "stray")),
+        ),
         optional($._line_comment),
         choice($._newline, $._eof_boundary, issue($, "line_end")),
       ),
-    command_invocation: ($) =>
-      seq(
-        field("name", choice($.identifier, $._unfinished_name)),
-        repeat($._space),
-        choice(
-          parentheses($),
-          issue($, "open_at_eof"),
-          issue($, "open_before_token"),
-        ),
-      ),
+    _isolated_issues: ($) =>
+      seq($._isolated_input, repeat1(choice(...inputIssues($)))),
+    command_invocation: ($) => call($, $.identifier),
     _argument_item: ($) =>
       choice(
-        $._space,
-        $._newline,
-        $._line_comment,
+        $._layout,
         $.bracket_comment,
         field(
           "argument",
@@ -385,21 +402,18 @@ export default grammar({
             $.unquoted_argument,
           ),
         ),
-        $._unseparated_item,
+        $._unseparated_argument,
+        $._unseparated_bracket,
       ),
-    _unseparated_item: ($) =>
-      choice(
-        seq(
-          choice($.bracket_comment, field("argument", $.bracket_argument)),
-          issue($, "after_bracket"),
-        ),
-        seq(
-          field(
-            "argument",
-            choice($.quoted_argument, $.parenthesized_arguments),
-          ),
-          issue($, "before_bracket"),
-        ),
+    _unseparated_argument: ($) =>
+      seq(
+        choice($.bracket_comment, field("argument", $.bracket_argument)),
+        issue($, "after_bracket"),
+      ),
+    _unseparated_bracket: ($) =>
+      seq(
+        field("argument", choice($.quoted_argument, $.parenthesized_arguments)),
+        issue($, "before_bracket"),
       ),
     parenthesized_arguments: parentheses,
     _line_comment: ($) => seq($.line_comment, $._comment_end),
@@ -409,17 +423,17 @@ export default grammar({
         repeat(choice($.comment_text, issue($, "invalid_bytes"))),
       ),
     identifier: () => /[A-Za-z_][A-Za-z_0-9]*/,
-    _unfinished_name: ($) => seq($._unfinished_name_start, $.identifier),
     _quoted_ascii: () => asciiText(String.raw`"$\\`),
     _word_ascii: () => asciiText(String.raw` \t\r\n()#"$\\`),
     _literal_dollar: () => /\$/,
     unquoted_text: ($) => argumentText($, "unquoted"),
     quoted_text: ($) => argumentText($, "quoted"),
     legacy_text: ($) => argumentText($, "legacy"),
-    // Keep argument lists above the 64-symbol threshold for dense parse tables.
-    _lone_bracket: ($) => seq($._single_bracket, alias("[", $.argument_text)),
     unquoted_argument: ($) =>
-      choice($._lone_bracket, argumentParts($, "unquoted")),
+      choice(
+        seq($._single_bracket, alias("[", $.argument_text)),
+        argumentParts($, "unquoted"),
+      ),
     bad_legacy_open: ($) => field("open", alias($._bad_legacy_quote, '"')),
     bad_legacy_close: ($) => field("close", alias($._bad_legacy_quote, '"')),
     legacy_quoted: ($) =>
@@ -475,7 +489,7 @@ export default grammar({
         $.parenthesized_arguments,
         $.quoted_argument,
         $.bracket_argument,
-        seq($._bad_command_word, $.unquoted_argument),
+        $._stray_word,
       ),
     ...problemRules,
   },

@@ -763,6 +763,10 @@
       "required": true,
       "types": [
         {
+          "type": "branch_after_else",
+          "named": true
+        },
+        {
           "type": "incomplete_escape",
           "named": true
         },
@@ -816,6 +820,10 @@
         },
         {
           "type": "missing_reference_close",
+          "named": true
+        },
+        {
+          "type": "unexpected_block_command",
           "named": true
         },
         {

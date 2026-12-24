@@ -13,8 +13,10 @@ typedef struct {
     LEGACY_WORD,
     IN_MAKE_NAME,
     AT_LEGACY_DELIMITER,
+    WHOLE_NAME,
     UNFINISHED_WORD,
     REPAIRABLE_WORD,
+    NAME_AT_EOF,
     AFTER_NUL
   } word;
 } Scanner;
@@ -454,14 +456,15 @@ static bool emit_bracket_open(
   return emit(lexer, token);
 }
 
-static bool scan_comment(Scanner *scanner, TSLexer *lexer) {
+static bool scan_comment(Scanner *scanner, TSLexer *lexer, const bool *valid) {
   advance(lexer);
   lexer->mark_end(lexer);
   if (lexer->lookahead == '[') {
     advance(lexer);
     uint32_t equals = equals_count(lexer);
     if (lexer->lookahead == '[')
-      return emit_bracket_open(scanner, lexer, equals, BRACKET_COMMENT_OPEN);
+      return valid[BRACKET_COMMENT_OPEN] &&
+        emit_bracket_open(scanner, lexer, equals, BRACKET_COMMENT_OPEN);
   }
   return emit(lexer, LINE_MARK);
 }
@@ -495,6 +498,40 @@ static void leave_current_block(Scanner *scanner, const bool *valid) {
   }
 }
 
+static bool scan_keyword(
+  Scanner *scanner,
+  TSLexer *lexer,
+  const bool *valid,
+  const char *name
+) {
+  const size_t count = sizeof(keywords) / sizeof(keywords[0]);
+  size_t i = 0;
+  while (i < count && strcmp(keywords[i].word, name) != 0) ++i;
+  if (i == count) return false;
+  enum Token token = keywords[i].token;
+  unsigned kind = keywords[i].kind;
+  enum Role role = keywords[i].role;
+  if (!valid[token]) {
+    if (role == OPEN_BLOCK) return false;
+    bool ends_input = lexer->eof(lexer);
+    if (!scanner->depth[kind]) token = ORPHAN_NAME;
+    else if (role == BRANCH && valid[closing_tokens[kind]])
+      token = LATE_BRANCH_NAME;
+    else if (ends_input || scanner->word == UNFINISHED_WORD) token = BLOCK_EOF;
+    else token = BLOCK_BOUNDARY;
+    if (!valid[token]) return false;
+    if (token == BLOCK_EOF || token == BLOCK_BOUNDARY) {
+      leave_current_block(scanner, valid);
+      return emit(lexer, token);
+    }
+    if (ends_input) scanner->word = NAME_AT_EOF;
+  }
+  lexer->mark_end(lexer);
+  if (role == OPEN_BLOCK) ++scanner->depth[kind];
+  else if (token == closing_tokens[kind]) leave_current_block(scanner, valid);
+  return emit(lexer, token);
+}
+
 static bool
 scan_command_name(Scanner *scanner, TSLexer *lexer, const bool *valid) {
   char name[LONGEST_KEYWORD + 2] = {0};
@@ -506,35 +543,17 @@ scan_command_name(Scanner *scanner, TSLexer *lexer, const bool *valid) {
       name[length++] = (char)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
     advance(lexer);
   }
-  if (lexer->lookahead == '"' || !word_boundary(lexer->lookahead)) {
-    if (!valid[BAD_COMMAND_WORD]) return false;
-    if (continues_word(lexer)) return emit(lexer, BAD_COMMAND_WORD);
-    if (!lexer->eof(lexer)) return false;
-    scanner->word = UNFINISHED_WORD;
-    return emit(lexer, UNFINISHED_NAME_START);
+  if (scanner->word != WHOLE_NAME && scanner->word != UNFINISHED_WORD) {
+    int32_t next = lexer->lookahead;
+    if (continues_word(lexer))
+      return valid[BAD_COMMAND_WORD] && emit(lexer, BAD_COMMAND_WORD);
+    if (!valid[NEXT_CALL] && (next == '"' || next == '\\')) {
+      scanner->word = lexer->eof(lexer) ? UNFINISHED_WORD : WHOLE_NAME;
+      return valid[CHECKED_NAME] && emit(lexer, CHECKED_NAME);
+    }
   }
-  const size_t count = sizeof(keywords) / sizeof(keywords[0]);
-  size_t i = 0;
-  while (i < count && strcmp(keywords[i].word, name) != 0) ++i;
-  if (i == count) return false;
-  enum Token token = keywords[i].token;
-  unsigned kind = keywords[i].kind;
-  enum Role role = keywords[i].role;
-  if (!valid[token]) {
-    if (role == OPEN_BLOCK) return false;
-    if (!scanner->depth[kind]) token = ORPHAN_NAME;
-    else if (role == BRANCH && valid[closing_tokens[kind]])
-      token = LATE_BRANCH_NAME;
-    else token = BLOCK_BOUNDARY;
-    if (!valid[token]) return false;
-  }
-  if (token != BLOCK_BOUNDARY) lexer->mark_end(lexer);
-  advance_while(lexer, horizontal_space);
-  if (lexer->lookahead != '(') return false;
-  if (role == OPEN_BLOCK) ++scanner->depth[kind];
-  else if (token == BLOCK_BOUNDARY || token == closing_tokens[kind])
-    leave_current_block(scanner, valid);
-  return emit(lexer, token);
+  if (valid[NEXT_CALL]) return emit(lexer, NEXT_CALL);
+  return scan_keyword(scanner, lexer, valid, name);
 }
 
 static bool scan_eof(Scanner *scanner, TSLexer *lexer, const bool *valid) {
@@ -545,18 +564,19 @@ static bool scan_eof(Scanner *scanner, TSLexer *lexer, const bool *valid) {
     return emit(lexer, BLOCK_EOF);
   }
   if (!valid[EOF_BOUNDARY]) return false;
-  scanner->equals = 0;
-  scanner->word = PLAIN_WORD;
+  if (scanner->word != NAME_AT_EOF) scanner->word = PLAIN_WORD;
   return emit(lexer, EOF_BOUNDARY);
 }
 
-static bool scan_input_boundary(Scanner *scanner, TSLexer *lexer) {
+static bool
+scan_input_boundary(Scanner *scanner, TSLexer *lexer, const bool *valid) {
+  enum Token word = valid[NO_OPEN] ? NO_OPEN : BAD_COMMAND_WORD;
   lexer->mark_end(lexer);
   while (!lexer->eof(lexer) && invalid_input(lexer->lookahead)) {
     if (!high_surrogate(lexer->lookahead)) advance(lexer);
-    else if (take_character(lexer)) return emit(lexer, BAD_COMMAND_WORD);
+    else if (take_character(lexer)) return emit(lexer, word);
   }
-  if (continues_word(lexer)) return emit(lexer, BAD_COMMAND_WORD);
+  if (continues_word(lexer)) return emit(lexer, word);
   if (lexer->eof(lexer)) scanner->word = UNFINISHED_WORD;
   return emit(lexer, ISOLATED_INPUT);
 }
@@ -569,8 +589,10 @@ void tree_sitter_cmake_external_scanner_destroy(void *payload) {
 }
 unsigned
 tree_sitter_cmake_external_scanner_serialize(void *payload, char *buffer) {
+  static const Scanner initial;
   const Scanner *scanner = payload;
-  if (scanner == NULL) return 0;
+  if (scanner == NULL || memcmp(scanner, &initial, sizeof(initial)) == 0)
+    return 0;
   memcpy(buffer, scanner, sizeof(*scanner));
   return sizeof(*scanner);
 }
@@ -591,12 +613,15 @@ bool tree_sitter_cmake_external_scanner_scan(
 ) {
   Scanner *scanner = payload;
   if (scanner == NULL || valid[RECOVERY]) return false;
-  if (valid[PENDING_LEGACY] && scanner->word == REPAIRABLE_WORD)
-    return emit(lexer, PENDING_LEGACY);
+  if (
+    valid[REPAIRABLE] &&
+    (scanner->word == REPAIRABLE_WORD || scanner->word == NAME_AT_EOF)
+  )
+    return emit(lexer, REPAIRABLE);
   if (lexer->eof(lexer)) return scan_eof(scanner, lexer, valid);
   int32_t c = lexer->lookahead;
   if (valid[ISOLATED_INPUT] && !valid[INVALID_BYTES] && invalid_input(c))
-    return scan_input_boundary(scanner, lexer);
+    return scan_input_boundary(scanner, lexer, valid);
   if (valid[ADJACENT_ARGUMENT] && (!word_boundary(c) || c == '"'))
     return emit_before_character(lexer, ADJACENT_ARGUMENT);
   if (valid[INVALID_BYTES] && bad_encoding(c) && !high_surrogate(c))
@@ -644,13 +669,17 @@ bool tree_sitter_cmake_external_scanner_scan(
     return lexer->lookahead == '\n' && emit(lexer, NO_OPEN);
   }
   if (horizontal_space(c)) return false;
-  if (valid[NO_OPEN] && c != '(') return emit(lexer, NO_OPEN);
-  if (valid[NEXT_TOKEN] && c != '\n' && c != '#')
-    return emit(lexer, NEXT_TOKEN);
-  if (c == '#' && valid[LINE_MARK]) return scan_comment(scanner, lexer);
+  if (valid[NO_OPEN] && c != '(') {
+    if (scanner->word == WHOLE_NAME) scanner->word = PLAIN_WORD;
+    return emit_before_character(lexer, NO_OPEN);
+  }
+  if (c == '#' && valid[LINE_MARK]) return scan_comment(scanner, lexer, valid);
   if (c == '[' && (valid[BRACKET_OPEN] || valid[SINGLE_BRACKET]))
     return scan_bracket(scanner, lexer, valid);
-  if ((valid[BAD_COMMAND_WORD] || valid[BLOCK_BOUNDARY]) && identifier_start(c))
+  if (
+    identifier_start(c) &&
+    (valid[BAD_COMMAND_WORD] || valid[BLOCK_BOUNDARY] || valid[NEXT_CALL])
+  )
     return scan_command_name(scanner, lexer, valid);
   if (valid[BAD_COMMAND_WORD] && !word_boundary(c))
     return emit_before_character(lexer, BAD_COMMAND_WORD);
