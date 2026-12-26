@@ -10,7 +10,7 @@
       "highlights": "queries/highlights.scm",
       "external-files": [
         "src/tokens.h",
-        "tokens.json"
+        "src/tokens.json"
       ]
     }
   ],

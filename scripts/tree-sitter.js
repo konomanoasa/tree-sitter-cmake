@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import tokens from "../src/tokens.json" with { type: "json" };
 
 export const root = resolve(import.meta.dirname, "..");
 export const packageName = JSON.parse(
@@ -155,9 +156,7 @@ export function tokenName({ name }) {
 }
 
 function tokenHeader(externals) {
-  const { blocks, branches } = JSON.parse(
-    readFileSync(join(root, "tokens.json"), "utf8"),
-  );
+  const { blocks, branches } = tokens;
   const opens = Object.keys(blocks);
   const markers = [...opens.map((word) => `end${word}`), ...branches];
   const words = [...opens, ...markers];

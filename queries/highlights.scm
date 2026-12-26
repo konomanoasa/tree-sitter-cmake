@@ -49,6 +49,9 @@
 (variable_reference
   (line_continuation) @punctuation.special)
 
+(unsupported_reference
+  (_) @punctuation.special)
+
 (line_comment
   [
     "#"

@@ -1253,6 +1253,21 @@
     }
   },
   {
+    "type": "reference_kind",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "line_continuation",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "source_file",
     "named": true,
     "root": true,
@@ -1422,7 +1437,26 @@
   {
     "type": "unsupported_reference",
     "named": true,
-    "fields": {},
+    "fields": {
+      "open": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "$",
+            "named": false
+          },
+          {
+            "type": "reference_kind",
+            "named": true
+          },
+          {
+            "type": "{",
+            "named": false
+          }
+        ]
+      }
+    },
     "children": {
       "multiple": true,
       "required": false,

@@ -363,13 +363,13 @@ static bool literal_tail(const Scanner *scanner, const bool *valid) {
 }
 
 static bool scan_make(Scanner *scanner, TSLexer *lexer, const bool *valid) {
-  bool closed = consume_make_reference(lexer);
   if (valid[MAKE_NAME_DOLLAR]) {
+    bool closed = consume_make_reference(lexer);
     if (!closed && !lexer->eof(lexer)) return false;
     scanner->word = closed ? IN_MAKE_NAME : REPAIRABLE_WORD;
     return emit(lexer, MAKE_NAME_DOLLAR);
   }
-  if (closed && valid[MAKE_REFERENCE]) {
+  if (valid[MAKE_REFERENCE] && consume_make_reference(lexer)) {
     lexer->mark_end(lexer);
     return emit_legacy(scanner, lexer, MAKE_REFERENCE);
   }

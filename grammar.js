@@ -1,4 +1,4 @@
-import tokens from "./tokens.json" with { type: "json" };
+import tokens from "./src/tokens.json" with { type: "json" };
 
 const blocks = Object.entries(tokens.blocks);
 const closingWords = blocks.map(([word]) => `end${word}`);
@@ -29,7 +29,7 @@ const problems = {
     ["after_bracket", "_adjacent_argument", "missing_argument_separator"],
     ["before_bracket", "_adjacent_bracket", "missing_argument_separator"],
     ["unclosed_ref", "_reference_end", "missing_reference_close"],
-    ["unknown_ref", "_unknown_reference", "unsupported_reference"],
+    ["unknown_ref", "unknown_reference", "unsupported_reference"],
     ["bad_name", "_bad_name", "invalid_variable_character"],
     ["bad_legacy_open", "bad_legacy_open", "invalid_variable_character"],
     ["bad_legacy_close", "bad_legacy_close", "invalid_variable_character"],
@@ -115,7 +115,7 @@ function continuedText($, part) {
   );
 }
 
-function quotedOpen($, prefix, kind) {
+function referenceOpen($, prefix, kind) {
   return seq(
     field("open", alias(prefix, "$")),
     repeat($.line_continuation),
@@ -133,9 +133,9 @@ function reference($, quoted) {
   const nested = quoted ? $.quoted_reference : $.word_reference;
   const open = quoted
     ? choice(
-        quotedOpen($, $._variable_prefix),
-        quotedOpen($, $._environment_prefix, "ENV"),
-        quotedOpen($, $._cache_prefix, "CACHE"),
+        referenceOpen($, $._variable_prefix),
+        referenceOpen($, $._environment_prefix, "ENV"),
+        referenceOpen($, $._cache_prefix, "CACHE"),
       )
     : field(
         "open",
@@ -459,13 +459,8 @@ export default grammar({
     _quoted_name: ($) =>
       continuedText($, choice($._name_text, $._literal_dollar, $._newline)),
     _reference_kind: ($) => continuedText($, $._name_text),
-    _unknown_reference: ($) =>
-      seq(
-        $._unknown_prefix,
-        repeat(choice($._name_text, $.line_continuation)),
-        $._unknown_open,
-      ),
-    _unknown_open: () => /\{/,
+    unknown_reference: ($) =>
+      referenceOpen($, $._unknown_prefix, $.reference_kind),
     escape_sequence: ($) =>
       choice(
         $.escape_identity,

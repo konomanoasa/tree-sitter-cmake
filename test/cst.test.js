@@ -163,6 +163,7 @@ test("field lookup returns only direct children across aliased calls, references
     "if(unterminated",
     'p("\x24{a@}" \x24{\x24{x@}b:} k"\x24{n}" )',
     'p(\x24{a"b"c} a"\x24{n"x})',
+    'p($BAD{x} "$E\\\nNX{$BAD{y}}")',
     "p(\x24{a\0\\q",
     "p()#[[\0]]\nif()#[[\0]]\nendif()#[[\0",
   ]) {
@@ -258,6 +259,42 @@ test("a joined cache kind keeps its anonymous open field and both physical conti
       ["variable_name", 14, 16],
     ],
   );
+});
+
+test("an unsupported opener owns its delimiters and kind without taking the reference name or close", () => {
+  const source = 'p("$\\\nBA\\\r\nD\\\n{x}")';
+  const root = createParser().parse(source).rootNode;
+  assert.equal(root.hasError, false);
+  const [ref] = root.descendantsOfType("variable_reference");
+  const issues = root.descendantsOfType("syntax_issue");
+  assert.equal(issues.length, 1);
+  const issue = issues[0];
+  assert.equal(ref.childForFieldName("issue")?.id, issue.id);
+  const outcome = issue.firstNamedChild;
+  assert.equal(outcome?.type, "invalid_syntax");
+  const reason = outcome?.firstNamedChild;
+  assert.ok(reason);
+  assert.equal(reason.type, "unsupported_reference");
+  for (const node of [issue, outcome, reason]) {
+    assert.deepEqual([node.startIndex, node.endIndex], [3, 15]);
+  }
+  assert.deepEqual(
+    reason.children.map((child, i) => [
+      reason.fieldNameForChild(i),
+      child.type,
+      child.text,
+    ]),
+    [
+      ["open", "$", "$"],
+      [undefined, "line_continuation", "\\\n"],
+      ["open", "reference_kind", "BA\\\r\nD"],
+      [undefined, "line_continuation", "\\\n"],
+      ["open", "{", "{"],
+    ],
+  );
+  assert.equal(ref.childForFieldName("open"), null);
+  assert.equal(ref.childForFieldName("name")?.text, "x");
+  assert.equal(ref.childForFieldName("close")?.text, "}");
 });
 
 test("only continuations inside a single text run belong to argument_text", () => {

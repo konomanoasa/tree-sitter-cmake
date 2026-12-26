@@ -116,7 +116,8 @@ const cases = [
     ],
   },
   {
-    source: 'p("a\\\nb\\\n$EN\\\nV{na\\\r\nme}$BA\\\nD{bad}$\\\n{n}")',
+    source:
+      'p("a\\\nb\\\n$EN\\\nV{na\\\r\nme}$\\\nBA\\\nD\\\r\n{bad}$\\\n{n}")',
     expected: [
       ["function.call", "p"],
       ["punctuation.bracket", "("],
@@ -128,6 +129,11 @@ const cases = [
       ["punctuation.special", "{"],
       ["variable", "na\\\r\nme"],
       ["punctuation.special", "}"],
+      ["punctuation.special", "$"],
+      ["punctuation.special", "\\\n"],
+      ["punctuation.special", "BA\\\nD"],
+      ["punctuation.special", "\\\r\n"],
+      ["punctuation.special", "{"],
       ["variable", "bad"],
       ["punctuation.special", "}"],
       ["punctuation.special", "$"],
@@ -151,9 +157,13 @@ test("final captures follow token boundaries in complete and incomplete calls", 
     )) {
       if (node.childCount) {
         assert.ok(
-          ["argument_text", "variable_name", "ENV", "CACHE"].includes(
-            node.type,
-          ),
+          [
+            "argument_text",
+            "variable_name",
+            "reference_kind",
+            "ENV",
+            "CACHE",
+          ].includes(node.type),
         );
         assert.ok(
           node.children.every((child) => child.type === "line_continuation"),
@@ -161,9 +171,11 @@ test("final captures follow token boundaries in complete and incomplete calls", 
       }
       if (node.type === "line_continuation") {
         assert.ok(
-          ["quoted_argument", "variable_reference"].includes(
-            node.parent?.type ?? "",
-          ),
+          [
+            "quoted_argument",
+            "variable_reference",
+            "unsupported_reference",
+          ].includes(node.parent?.type ?? ""),
         );
       }
       assert.ok(node.endIndex > node.startIndex);

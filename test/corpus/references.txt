@@ -53,7 +53,8 @@ p("${open" ${bad@name} $TYPE{val})
       (variable_reference
         issue: (syntax_issue
           (invalid_syntax
-            (unsupported_reference)))
+            (unsupported_reference
+              open: (reference_kind))))
         name: (variable_name)))))
 
 ==================
@@ -122,8 +123,10 @@ Continuations between delimiters stay independent of names and nested references
 ==================
 p("$\
 {x_$ENV\
-{n}}$BA\
-D{q}")
+{n}}$\
+BA\
+D\
+{q}")
 
 ---
 
@@ -141,6 +144,9 @@ D{q}")
         issue: (syntax_issue
           (invalid_syntax
             (unsupported_reference
+              (line_continuation)
+              open: (reference_kind
+                (line_continuation))
               (line_continuation))))
         name: (variable_name)))))
 

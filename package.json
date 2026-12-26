@@ -44,7 +44,6 @@
     "test/go/bindings_test.go",
     "test/rust/bindings.test.rs",
     "test/swift/bindings.test.swift",
-    "tokens.json",
     "tree-sitter.json"
   ],
   "publishConfig": {

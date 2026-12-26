@@ -4927,38 +4927,58 @@
         ]
       }
     },
-    "_unknown_reference": {
+    "unknown_reference": {
       "type": "SEQ",
       "members": [
         {
-          "type": "SYMBOL",
-          "name": "_unknown_prefix"
+          "type": "FIELD",
+          "name": "open",
+          "content": {
+            "type": "ALIAS",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_unknown_prefix"
+            },
+            "named": false,
+            "value": "$"
+          }
         },
         {
           "type": "REPEAT",
           "content": {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "SYMBOL",
-                "name": "_name_text"
-              },
-              {
-                "type": "SYMBOL",
-                "name": "line_continuation"
-              }
-            ]
+            "type": "SYMBOL",
+            "name": "line_continuation"
           }
         },
         {
-          "type": "SYMBOL",
-          "name": "_unknown_open"
+          "type": "FIELD",
+          "name": "open",
+          "content": {
+            "type": "ALIAS",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_reference_kind"
+            },
+            "named": true,
+            "value": "reference_kind"
+          }
+        },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "SYMBOL",
+            "name": "line_continuation"
+          }
+        },
+        {
+          "type": "FIELD",
+          "name": "open",
+          "content": {
+            "type": "STRING",
+            "value": "{"
+          }
         }
       ]
-    },
-    "_unknown_open": {
-      "type": "PATTERN",
-      "value": "\\{"
     },
     "escape_sequence": {
       "type": "CHOICE",
@@ -5641,7 +5661,7 @@
       "type": "ALIAS",
       "content": {
         "type": "SYMBOL",
-        "name": "_unknown_reference"
+        "name": "unknown_reference"
       },
       "named": true,
       "value": "unsupported_reference"

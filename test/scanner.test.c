@@ -130,6 +130,7 @@ static void reference_lookahead_ends_the_token_after_the_dollar(void) {
     {"$E\\\nNV{name}", ENVIRONMENT_PREFIX, 6},
     {"$CA\\\r\nCHE{v}", CACHE_PREFIX, 9},
     {"$CACHEX\\\n{v}", UNKNOWN_PREFIX, 9},
+    {"$(MAKE_VAR)", TOKEN_COUNT, 1},
     {"$E\\\rNV{v}", TOKEN_COUNT, 4},
     {"$E\\\nNV", TOKEN_COUNT, 6},
     {"$E\\ \nNV{n}", TOKEN_COUNT, 3},
