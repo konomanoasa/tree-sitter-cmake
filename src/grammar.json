@@ -5034,6 +5034,96 @@
       "type": "PATTERN",
       "value": "\\\\[A-Za-z0-9]"
     },
+    "bracket_level": {
+      "type": "PATTERN",
+      "value": "=+"
+    },
+    "_opening_brackets": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "["
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "bracket_level"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "["
+        }
+      ]
+    },
+    "bracket_open": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_bracket_start"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_opening_brackets"
+        }
+      ]
+    },
+    "bracket_comment_open": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_bracket_comment_mark"
+          },
+          "named": false,
+          "value": "#"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_opening_brackets"
+        }
+      ]
+    },
+    "bracket_close": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_bracket_close"
+          },
+          "named": false,
+          "value": "]"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "bracket_level"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "]"
+        }
+      ]
+    },
     "bracket_argument": {
       "type": "SEQ",
       "members": [
@@ -6210,11 +6300,11 @@
   "externals": [
     {
       "type": "SYMBOL",
-      "name": "bracket_open"
+      "name": "_bracket_start"
     },
     {
       "type": "SYMBOL",
-      "name": "bracket_comment_open"
+      "name": "_bracket_comment_mark"
     },
     {
       "type": "SYMBOL",
@@ -6222,7 +6312,7 @@
     },
     {
       "type": "SYMBOL",
-      "name": "bracket_close"
+      "name": "_bracket_close"
     },
     {
       "type": "SYMBOL",

@@ -63,6 +63,8 @@ test("changing the bracket length absorbs and then restores the following comman
   verifyEdits("message(STATUS [=[body]=])\nmessage(STATUS tail)", [
     ["[=[", "[==[", ["missing_bracket_close", "missing_closing_parenthesis"]],
     ["]=]", "]==]", []],
+    ["[==[", "[[", ["missing_bracket_close", "missing_closing_parenthesis"]],
+    ["]==]", "]]", []],
   ]);
 });
 

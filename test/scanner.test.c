@@ -212,6 +212,32 @@ static void unquoted_continuations_consume_only_the_backslash(void) {
   }
 }
 
+static void bracket_lookahead_preserves_the_level_and_delimiter_edges(void) {
+  Scanner scanner = {0};
+  const bool argument[TOKEN_COUNT] = {[BRACKET_START] = true};
+  const bool comment[TOKEN_COUNT] = {
+    [LINE_MARK] = true,
+    [BRACKET_COMMENT_MARK] = true
+  };
+  const bool close[TOKEN_COUNT] = {[BRACKET_CLOSE] = true};
+  TestLexer test = test_lexer("[==[", 4);
+  assert(
+    tree_sitter_cmake_external_scanner_scan(&scanner, &test.lexer, argument)
+  );
+  assert(test.lexer.result_symbol == BRACKET_START && test.end == 0);
+  assert(scanner.equals == 2);
+  test = test_lexer("]==]", 4);
+  assert(tree_sitter_cmake_external_scanner_scan(&scanner, &test.lexer, close));
+  assert(test.lexer.result_symbol == BRACKET_CLOSE && test.end == 1);
+  assert(scanner.equals == 0);
+  test = test_lexer("#[=[", 4);
+  assert(
+    tree_sitter_cmake_external_scanner_scan(&scanner, &test.lexer, comment)
+  );
+  assert(test.lexer.result_symbol == BRACKET_COMMENT_MARK && test.end == 1);
+  assert(scanner.equals == 1);
+}
+
 static void completed_items_keep_their_lookahead(void) {
   const struct {
     const char *input;
@@ -251,6 +277,7 @@ int main(void) {
   reference_lookahead_ends_the_token_after_the_dollar();
   a_text_ends_before_continuations_that_do_not_join_it();
   unquoted_continuations_consume_only_the_backslash();
+  bracket_lookahead_preserves_the_level_and_delimiter_edges();
   completed_items_keep_their_lookahead();
   Scanner scanner = {0};
   TestLexer test = test_lexer("m\n", 2);

@@ -98,11 +98,10 @@ static bool scan_bracket_body(Scanner *scanner, TSLexer *lexer) {
     } else if (lexer->lookahead == ']') {
       lexer->mark_end(lexer);
       advance(lexer);
+      if (!content) lexer->mark_end(lexer);
       uint32_t equals = equals_count(lexer);
       if (equals == scanner->equals && lexer->lookahead == ']') {
         if (content) return emit(lexer, BRACKET_CONTENT);
-        advance(lexer);
-        lexer->mark_end(lexer);
         scanner->equals = 0;
         return emit(lexer, BRACKET_CLOSE);
       }
@@ -450,8 +449,6 @@ static bool emit_bracket_open(
   uint32_t equals,
   enum Token token
 ) {
-  advance(lexer);
-  lexer->mark_end(lexer);
   scanner->equals = equals;
   return emit(lexer, token);
 }
@@ -463,8 +460,8 @@ static bool scan_comment(Scanner *scanner, TSLexer *lexer, const bool *valid) {
     advance(lexer);
     uint32_t equals = equals_count(lexer);
     if (lexer->lookahead == '[')
-      return valid[BRACKET_COMMENT_OPEN] &&
-        emit_bracket_open(scanner, lexer, equals, BRACKET_COMMENT_OPEN);
+      return valid[BRACKET_COMMENT_MARK] &&
+        emit_bracket_open(scanner, lexer, equals, BRACKET_COMMENT_MARK);
   }
   return emit(lexer, LINE_MARK);
 }
@@ -475,8 +472,8 @@ static bool scan_bracket(Scanner *scanner, TSLexer *lexer, const bool *valid) {
   uint32_t equals = equals_count(lexer);
   if (lexer->lookahead == '[') {
     if (valid[ADJACENT_BRACKET]) return emit(lexer, ADJACENT_BRACKET);
-    return valid[BRACKET_OPEN] &&
-      emit_bracket_open(scanner, lexer, equals, BRACKET_OPEN);
+    return valid[BRACKET_START] &&
+      emit_bracket_open(scanner, lexer, equals, BRACKET_START);
   }
   if (
     equals > 0 &&
@@ -674,7 +671,7 @@ bool tree_sitter_cmake_external_scanner_scan(
     return emit_before_character(lexer, NO_OPEN);
   }
   if (c == '#' && valid[LINE_MARK]) return scan_comment(scanner, lexer, valid);
-  if (c == '[' && (valid[BRACKET_OPEN] || valid[SINGLE_BRACKET]))
+  if (c == '[' && (valid[BRACKET_START] || valid[SINGLE_BRACKET]))
     return scan_bracket(scanner, lexer, valid);
   if (
     identifier_start(c) &&

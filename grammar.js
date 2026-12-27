@@ -302,10 +302,10 @@ export default grammar({
   extras: () => [],
   inline: ($) => [$._argument_item],
   externals: ($) => [
-    $.bracket_open,
-    $.bracket_comment_open,
+    $._bracket_start,
+    $._bracket_comment_mark,
     $.bracket_content,
-    $.bracket_close,
+    $._bracket_close,
     $._line_mark,
     $.comment_text,
     $._comment_end,
@@ -474,6 +474,13 @@ export default grammar({
     escape_semicolon: () => "\\;",
     line_continuation: () => /\\\r?\n/,
     _bad_escape: () => /\\[A-Za-z0-9]/,
+    bracket_level: () => /=+/,
+    _opening_brackets: ($) => seq("[", optional($.bracket_level), "["),
+    bracket_open: ($) => seq($._bracket_start, $._opening_brackets),
+    bracket_comment_open: ($) =>
+      seq(alias($._bracket_comment_mark, "#"), $._opening_brackets),
+    bracket_close: ($) =>
+      seq(alias($._bracket_close, "]"), optional($.bracket_level), "]"),
     bracket_argument: ($) => bracket($, $.bracket_open),
     bracket_comment: ($) => bracket($, $.bracket_comment_open),
     _space: () => /[ \t]+|\r/,

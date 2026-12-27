@@ -21,9 +21,11 @@ p("${outer_${inner}}" $ENV{name} $CACHE{name} [=[${inner}]=])
       (variable_reference
         name: (variable_name)))
     argument: (bracket_argument
-      open: (bracket_open)
+      open: (bracket_open
+        (bracket_level))
       (bracket_content)
-      close: (bracket_close))))
+      close: (bracket_close
+        (bracket_level)))))
 
 ==================
 Reference recovery stops at the containing argument

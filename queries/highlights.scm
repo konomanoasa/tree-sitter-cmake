@@ -28,11 +28,18 @@
 
 "\"" @punctuation.delimiter
 
-(bracket_argument
+(bracket_open
   [
-    (bracket_open)
-    (bracket_close)
+    "["
+    (bracket_level)
   ] @punctuation.delimiter)
+
+(bracket_argument
+  (bracket_close
+    [
+      "]"
+      (bracket_level)
+    ] @punctuation.delimiter))
 
 (variable_name) @variable
 
@@ -58,12 +65,22 @@
     (comment_text)
   ] @comment)
 
+(bracket_comment_open
+  [
+    "#"
+    "["
+    (bracket_level)
+  ] @comment)
+
 (bracket_comment
   [
-    (bracket_comment_open)
-    (bracket_content)
-    (bracket_close)
-  ] @comment)
+    (bracket_content) @comment
+    (bracket_close
+      [
+        "]"
+        (bracket_level)
+      ] @comment)
+  ])
 
 (if_block
   open: (command_invocation

@@ -10,9 +10,11 @@ p([=[a]]b]=] (x) -Dopt="two words" $(NAME))
   (command_invocation
     name: (identifier)
     argument: (bracket_argument
-      open: (bracket_open)
+      open: (bracket_open
+        (bracket_level))
       (bracket_content)
-      close: (bracket_close))
+      close: (bracket_close
+        (bracket_level)))
     argument: (parenthesized_arguments
       argument: (unquoted_argument
         (argument_text)))
@@ -59,7 +61,8 @@ p(tail)
   (command_invocation
     name: (identifier)
     argument: (bracket_argument
-      open: (bracket_open)
+      open: (bracket_open
+        (bracket_level))
       (bracket_content)
       issue: (syntax_issue
         (incomplete_syntax
@@ -119,3 +122,34 @@ p([== [==tail x[= [=="a b" [=="a)b")
       (argument_text))
     argument: (quoted_argument
       (argument_text))))
+
+==================
+Bracket delimiters separate the comment mark and group nonempty levels
+:cst
+==================
+p([==[]==] #[[]])
+
+---
+
+0:0  - 1:0    source_file
+0:0  - 0:17     command_invocation
+0:0  - 0:1        name: identifier `p`
+0:1  - 0:2        "("
+0:2  - 0:10       argument: bracket_argument
+0:2  - 0:6          open: bracket_open
+0:2  - 0:3            "["
+0:3  - 0:5            bracket_level `==`
+0:5  - 0:6            "["
+0:6  - 0:10         close: bracket_close
+0:6  - 0:7            "]"
+0:7  - 0:9            bracket_level `==`
+0:9  - 0:10           "]"
+0:11 - 0:16       bracket_comment
+0:11 - 0:14         open: bracket_comment_open
+0:11 - 0:12           "#"
+0:12 - 0:13           "["
+0:13 - 0:14           "["
+0:14 - 0:16         close: bracket_close
+0:14 - 0:15           "]"
+0:15 - 0:16           "]"
+0:16 - 0:17       ")"
