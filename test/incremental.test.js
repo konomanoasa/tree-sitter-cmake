@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createTreeSitter } from "../scripts/tree-sitter.js";
+import { snapshot } from "./support/cst.js";
 import { createParser } from "./support/parser.js";
 
 const parseOperationsPerReport = 100;
@@ -10,22 +11,6 @@ const parseOperationsPerReport = 100;
 function point(source, index) {
   const lines = source.slice(0, index).split("\n");
   return { row: lines.length - 1, column: lines.at(-1).length };
-}
-
-function snapshot(node) {
-  return [
-    node.type,
-    node.isNamed,
-    node.isMissing,
-    node.startIndex,
-    node.endIndex,
-    node.startPosition,
-    node.endPosition,
-    node.children.map((child, index) => [
-      node.fieldNameForChild(index),
-      snapshot(child),
-    ]),
-  ];
 }
 
 function verifyEdits(initial, edits) {

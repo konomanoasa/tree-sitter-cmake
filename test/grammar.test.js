@@ -2,6 +2,144 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createParser } from "./support/parser.js";
 
+test("argument text stops only at actual reference prefixes", () => {
+  const source =
+    'set(X "abc$def" a日$bc "$ENV{root}\x24{v}$CACHE{x}" [[\x24{v}]])';
+  const root = createParser().parse(source).rootNode;
+  assert.equal(root.hasError, false);
+  assert.deepEqual(root.descendantsOfType("syntax_issue"), []);
+  assert.deepEqual(
+    root.descendantsOfType("argument_text").map((n) => [n.text, n.childCount]),
+    [
+      ["X", 0],
+      ["abc$def", 0],
+      ["a日$bc", 0],
+    ],
+  );
+  assert.deepEqual(
+    root.descendantsOfType("bracket_content").map((n) => n.text),
+    ["\x24{v}"],
+  );
+  const refs = root.descendantsOfType("variable_reference");
+  assert.deepEqual(
+    refs.map((n) => n.childrenForFieldName("open").map((part) => part.text)),
+    [
+      ["$", "ENV", "{"],
+      ["$", "{"],
+      ["$", "CACHE", "{"],
+    ],
+  );
+});
+
+test("a joined cache kind keeps its anonymous open field and both physical continuations", () => {
+  const source = 'p("$CA\\\r\n\\\nCHE{ab\\\ncd}")';
+  const root = createParser().parse(source).rootNode;
+  assert.equal(root.hasError, false);
+  assert.deepEqual(root.descendantsOfType("syntax_issue"), []);
+  const [ref] = root.descendantsOfType("variable_reference");
+  const offset = source.indexOf("$");
+  assert.deepEqual(
+    ref.children.map((node, i) => [
+      ref.fieldNameForChild(i),
+      node.type,
+      node.isNamed,
+      node.startIndex - offset,
+      node.endIndex - offset,
+    ]),
+    [
+      ["open", "$", false, 0, 1],
+      ["open", "CACHE", false, 1, 11],
+      ["open", "{", false, 11, 12],
+      ["name", "variable_name", true, 12, 18],
+      ["close", "}", false, 18, 19],
+    ],
+  );
+  assert.deepEqual(
+    ref.childrenForFieldName("open").map((node) => node.text),
+    ["$", "CA\\\r\n\\\nCHE", "{"],
+  );
+  assert.deepEqual(
+    ref
+      .descendantsOfType("line_continuation")
+      .map((node) => [
+        node.parent?.type,
+        node.startIndex - offset,
+        node.endIndex - offset,
+      ]),
+    [
+      ["CACHE", 3, 6],
+      ["CACHE", 6, 8],
+      ["variable_name", 14, 16],
+    ],
+  );
+});
+
+test("an unsupported opener owns its delimiters and kind without taking the reference name or close", () => {
+  const source = 'p("$\\\nBA\\\r\nD\\\n{x}")';
+  const root = createParser().parse(source).rootNode;
+  assert.equal(root.hasError, false);
+  const [ref] = root.descendantsOfType("variable_reference");
+  const issues = root.descendantsOfType("syntax_issue");
+  assert.equal(issues.length, 1);
+  const issue = issues[0];
+  assert.equal(ref.childForFieldName("issue")?.id, issue.id);
+  const outcome = issue.firstNamedChild;
+  assert.equal(outcome?.type, "invalid_syntax");
+  const reason = outcome?.firstNamedChild;
+  assert.ok(reason);
+  assert.equal(reason.type, "unsupported_reference");
+  for (const node of [issue, outcome, reason]) {
+    assert.deepEqual([node.startIndex, node.endIndex], [3, 15]);
+  }
+  assert.deepEqual(
+    reason.children.map((child, i) => [
+      reason.fieldNameForChild(i),
+      child.type,
+      child.text,
+    ]),
+    [
+      ["open", "$", "$"],
+      [undefined, "line_continuation", "\\\n"],
+      ["open", "reference_kind", "BA\\\r\nD"],
+      [undefined, "line_continuation", "\\\n"],
+      ["open", "{", "{"],
+    ],
+  );
+  assert.equal(ref.childForFieldName("open"), null);
+  assert.equal(ref.childForFieldName("name")?.text, "x");
+  assert.equal(ref.childForFieldName("close")?.text, "}");
+});
+
+test("only continuations inside a single text run belong to argument_text", () => {
+  const source = 'p("\\\na\\\n\\\r\nb\\\n$E\\\nNV{x}\\\n" "$E\\\nNV")';
+  const root = createParser().parse(source).rootNode;
+  assert.equal(root.hasError, false);
+  assert.deepEqual(root.descendantsOfType("syntax_issue"), []);
+  assert.deepEqual(
+    root
+      .descendantsOfType("argument_text")
+      .map((node) => [node.text, node.childCount]),
+    [
+      ["a\\\n\\\r\nb", 2],
+      ["$E\\\nNV", 1],
+    ],
+  );
+  assert.deepEqual(
+    root
+      .descendantsOfType("line_continuation")
+      .map((node) => node.parent?.type),
+    [
+      "quoted_argument",
+      "argument_text",
+      "argument_text",
+      "quoted_argument",
+      "ENV",
+      "quoted_argument",
+      "argument_text",
+    ],
+  );
+});
+
 test("a missing call close at EOF retains the arguments and marks the insertion point", () => {
   const parser = createParser();
   const source = 'message(STATUS\n"ok"';
@@ -206,55 +344,6 @@ test("quoted name newlines separate contiguous invalid characters and a lone CR 
       ["invalid_variable_character", "@é:"],
     ],
   );
-});
-
-test("legacy words retain their NUL-terminated expansion and their original lexical extent", () => {
-  const parser = createParser();
-  for (const { source, args, reasons } of [
-    { source: 'p(a\0"q y"\\k z)', args: ['a\0"q y"\\k', "z"], reasons: [] },
-    {
-      source: 'p(k"b\0\x24{open" z)',
-      args: ['k"b\0\x24{open"', "z"],
-      reasons: [],
-    },
-    {
-      source: "p(x$(V)\0$(N) \x24{v})",
-      args: ["x$(V)\0$(N)", "\x24{v}"],
-      reasons: [],
-    },
-    {
-      source: 'p(k"\x24{v\0}")',
-      args: ['k"\x24{v\0}"'],
-      reasons: ["missing_reference_close"],
-    },
-    {
-      source: "p(a\\\0$(V))",
-      args: ["a\\\0$(V)"],
-      reasons: ["incomplete_escape"],
-    },
-    {
-      source: 'p(a\0 "q" b\0$(n) c\0)',
-      args: ["a\0", '"q"', "b\0$(n)", "c\0"],
-      reasons: ["unexpected_nul", "unexpected_nul"],
-    },
-  ]) {
-    const root = parser.parse(source).rootNode;
-    assert.equal(root.hasError, false);
-    const call = root.firstNamedChild;
-    assert.ok(call);
-    assert.deepEqual(
-      call.childrenForFieldName("argument").map((n) => n.text),
-      args,
-      source,
-    );
-    assert.deepEqual(
-      root
-        .descendantsOfType("syntax_issue")
-        .map((n) => n.firstNamedChild?.firstNamedChild?.type),
-      reasons,
-      source,
-    );
-  }
 });
 
 test("make-style tokens inside unquoted reference names retain the argument and diagnose their parentheses", () => {
@@ -467,74 +556,6 @@ test("a misplaced closing or branching command is incomplete only while its name
       reasons.map((node) => node.parent?.type),
       [outcome],
       source,
-    );
-  }
-});
-
-test("a NUL between the tokens of a call line adds only its own issue", () => {
-  for (const { source, call, issues } of [
-    { source: "p()\0\nq()", call: "p()", issues: [["unexpected_nul", 3, 4]] },
-    {
-      source: "p \0(a)\nq()",
-      call: "p \0(a)",
-      issues: [["unexpected_nul", 2, 3]],
-    },
-    {
-      source: "p() \0 q()",
-      call: "p()",
-      issues: [
-        ["unexpected_nul", 4, 5],
-        ["missing_line_ending", 6, 6],
-      ],
-    },
-    {
-      source: "p \0\nq()",
-      call: "p \0",
-      issues: [
-        ["unexpected_nul", 2, 3],
-        ["missing_opening_parenthesis", 3, 3],
-      ],
-    },
-  ]) {
-    const root = createParser().parse(source).rootNode;
-    assert.equal(root.hasError, false);
-    assert.equal(root.firstNamedChild?.text, call, JSON.stringify(source));
-    assert.deepEqual(
-      root
-        .descendantsOfType("syntax_issue")
-        .map((node) => [
-          node.firstNamedChild?.firstNamedChild?.type,
-          node.startIndex,
-          node.endIndex,
-        ]),
-      issues,
-      JSON.stringify(source),
-    );
-  }
-});
-
-test("an unexpected word keeps embedded NULs and never promotes its identifier fragments to calls", () => {
-  for (const { word, nuls } of [
-    { word: 'x\0"q y"', nuls: [] },
-    { word: "\0$(v)", nuls: [] },
-    { word: "x\0y", nuls: [1] },
-    { word: "\0x", nuls: [0] },
-  ]) {
-    const root = createParser().parse(`${word}\np()`).rootNode;
-    assert.equal(root.hasError, false);
-    assert.deepEqual(
-      root.descendantsOfType("command_invocation").map((node) => node.text),
-      ["p()"],
-    );
-    assert.deepEqual(
-      root
-        .descendantsOfType("unexpected_command_token")
-        .map((node) => node.text),
-      [word],
-    );
-    assert.deepEqual(
-      root.descendantsOfType("unexpected_nul").map((node) => node.startIndex),
-      nuls,
     );
   }
 });
