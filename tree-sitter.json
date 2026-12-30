@@ -15,7 +15,7 @@
     }
   ],
   "metadata": {
-    "version": "0.7.0",
+    "version": "0.7.1",
     "description": "Tree-sitter grammar for CMake.",
     "license": "MIT",
     "links": {
