@@ -6130,7 +6130,7 @@
         },
         {
           "type": "SYMBOL",
-          "name": "_repairable"
+          "name": "_extendable"
         }
       ]
     },
@@ -6175,7 +6175,7 @@
         },
         {
           "type": "SYMBOL",
-          "name": "_repairable"
+          "name": "_extendable"
         }
       ]
     },
@@ -6533,6 +6533,10 @@
     {
       "type": "SYMBOL",
       "name": "_repairable"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_extendable"
     },
     {
       "type": "SYMBOL",

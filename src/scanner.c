@@ -443,25 +443,16 @@ static bool scan_slash(Scanner *scanner, TSLexer *lexer, const bool *valid) {
   return emit(lexer, LITERAL_TAIL);
 }
 
-static bool emit_bracket_open(
-  Scanner *scanner,
-  TSLexer *lexer,
-  uint32_t equals,
-  enum Token token
-) {
-  scanner->equals = equals;
-  return emit(lexer, token);
-}
-
 static bool scan_comment(Scanner *scanner, TSLexer *lexer, const bool *valid) {
   advance(lexer);
   lexer->mark_end(lexer);
   if (lexer->lookahead == '[') {
     advance(lexer);
     uint32_t equals = equals_count(lexer);
-    if (lexer->lookahead == '[')
-      return valid[BRACKET_COMMENT_MARK] &&
-        emit_bracket_open(scanner, lexer, equals, BRACKET_COMMENT_MARK);
+    if (lexer->lookahead == '[') {
+      scanner->equals = equals;
+      return valid[BRACKET_COMMENT_MARK] && emit(lexer, BRACKET_COMMENT_MARK);
+    }
   }
   return emit(lexer, LINE_MARK);
 }
@@ -472,8 +463,8 @@ static bool scan_bracket(Scanner *scanner, TSLexer *lexer, const bool *valid) {
   uint32_t equals = equals_count(lexer);
   if (lexer->lookahead == '[') {
     if (valid[ADJACENT_BRACKET]) return emit(lexer, ADJACENT_BRACKET);
-    return valid[BRACKET_START] &&
-      emit_bracket_open(scanner, lexer, equals, BRACKET_START);
+    scanner->equals = equals;
+    return valid[BRACKET_START] && emit(lexer, BRACKET_START);
   }
   if (
     equals > 0 &&
@@ -610,11 +601,10 @@ bool tree_sitter_cmake_external_scanner_scan(
 ) {
   Scanner *scanner = payload;
   if (scanner == NULL || valid[RECOVERY]) return false;
-  if (
-    valid[REPAIRABLE] &&
-    (scanner->word == REPAIRABLE_WORD || scanner->word == NAME_AT_EOF)
-  )
+  if (valid[REPAIRABLE] && scanner->word == REPAIRABLE_WORD)
     return emit(lexer, REPAIRABLE);
+  if (valid[EXTENDABLE] && scanner->word == NAME_AT_EOF)
+    return emit(lexer, EXTENDABLE);
   if (lexer->eof(lexer)) return scan_eof(scanner, lexer, valid);
   int32_t c = lexer->lookahead;
   if (valid[ISOLATED_INPUT] && !valid[INVALID_BYTES] && invalid_input(c))

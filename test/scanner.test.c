@@ -236,6 +236,12 @@ static void bracket_lookahead_preserves_the_level_and_delimiter_edges(void) {
   assert(tree_sitter_cmake_external_scanner_scan(&scanner, &test.lexer, close));
   assert(test.lexer.result_symbol == BRACKET_CLOSE && test.end == 1);
   assert(scanner.equals == 0);
+  test = test_lexer("#[=x", 4);
+  assert(
+    tree_sitter_cmake_external_scanner_scan(&scanner, &test.lexer, comment)
+  );
+  assert(test.lexer.result_symbol == LINE_MARK && test.end == 1);
+  assert(scanner.equals == 0);
   test = test_lexer("#[=[", 4);
   assert(
     tree_sitter_cmake_external_scanner_scan(&scanner, &test.lexer, comment)

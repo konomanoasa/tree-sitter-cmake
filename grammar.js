@@ -28,12 +28,22 @@ const problems = {
     ["open_before_token", "_no_open", "missing_opening_parenthesis"],
     ["after_bracket", "_adjacent_argument", "missing_argument_separator"],
     ["before_bracket", "_adjacent_bracket", "missing_argument_separator"],
-    ["unclosed_ref", "_reference_end", "missing_reference_close"],
-    ["unknown_ref", "unknown_reference", "unsupported_reference"],
-    ["bad_name", "_bad_name", "invalid_variable_character"],
+    [
+      "unclosed_ref",
+      "_reference_end",
+      "missing_reference_close",
+      "_repairable",
+    ],
+    [
+      "unknown_ref",
+      "unknown_reference",
+      "unsupported_reference",
+      "_repairable",
+    ],
+    ["bad_name", "_bad_name", "invalid_variable_character", "_repairable"],
     ["bad_legacy_open", "bad_legacy_open", "invalid_variable_character"],
     ["bad_legacy_close", "bad_legacy_close", "invalid_variable_character"],
-    ["bad_escape", "_bad_escape", "invalid_escape"],
+    ["bad_escape", "_bad_escape", "invalid_escape", "_repairable"],
     ["bad_continuation", "_bad_continuation", "invalid_escape"],
     ["escape_at_nul", "_slash_before_nul", "incomplete_escape"],
     ...closingWords.map((word) => [
@@ -41,36 +51,31 @@ const problems = {
       "_block_boundary",
       `missing_${word}`,
     ]),
-    ["late_branch", "_late_branch_call", "branch_after_else"],
-    ["stray_block", "_stray_block_call", "unexpected_block_command"],
+    ["late_branch", "_late_branch_call", "branch_after_else", "_extendable"],
+    [
+      "stray_block",
+      "_stray_block_call",
+      "unexpected_block_command",
+      "_extendable",
+    ],
     ["invalid_bytes", "_invalid_bytes", "invalid_encoding"],
-    ["bad_nul", "_invalid_nul", "unexpected_nul"],
+    ["bad_nul", "_invalid_nul", "unexpected_nul", "_repairable"],
     ["stray", "_stray", "unexpected_command_token"],
   ],
 };
 
-const repairableAtEof = new Set([
-  "bad_nul",
-  "bad_escape",
-  "bad_name",
-  "unknown_ref",
-  "unclosed_ref",
-  "late_branch",
-  "stray_block",
-]);
 const problemRules = {};
 for (const [outcome, rows] of Object.entries(problems)) {
-  for (const [key, tokenName, reason] of rows) {
+  for (const [key, tokenName, reason, repair] of rows) {
     const reasonRule = `_${key}_reason`;
     const pendingRule = `_${key}_pending`;
-    const repairable = repairableAtEof.has(key);
     problemRules[reasonRule] = ($) => alias($[tokenName], $[reason]);
-    if (repairable)
-      problemRules[pendingRule] = ($) => seq($[reasonRule], $._repairable);
+    if (repair)
+      problemRules[pendingRule] = ($) => seq($[reasonRule], $[repair]);
     problemRules[`_${key}_outcome`] = ($) =>
       choice(
         alias($[reasonRule], $[outcome]),
-        ...(repairable ? [alias($[pendingRule], $.incomplete_syntax)] : []),
+        ...(repair ? [alias($[pendingRule], $.incomplete_syntax)] : []),
       );
   }
 }
@@ -348,6 +353,7 @@ export default grammar({
     $._isolated_input,
     $._name_cr_at_eof,
     $._repairable,
+    $._extendable,
     $._interrupted_reference,
     $._bad_legacy_quote,
     $._recovery,

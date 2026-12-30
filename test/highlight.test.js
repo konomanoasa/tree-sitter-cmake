@@ -7,6 +7,15 @@ import Parser from "tree-sitter";
 import { createTreeSitter, root } from "../scripts/tree-sitter.js";
 import { createParser } from "./support/parser.js";
 
+const query = new Parser.Query(language, language.HIGHLIGHTS_QUERY);
+
+function finalCaptures(rootNode) {
+  const captures = new Map();
+  for (const { name, node } of query.captures(rootNode))
+    captures.set(node.startIndex, [name, node.text]);
+  return [...captures.values()];
+}
+
 const cases = [
   {
     source: "p(a$b $ENV{v} $CACHE{c})",
@@ -156,12 +165,9 @@ const cases = [
 
 test("final captures follow token boundaries in complete and incomplete calls", () => {
   const parser = createParser();
-  const query = new Parser.Query(language, language.HIGHLIGHTS_QUERY);
   for (const { source, expected } of cases) {
-    const captures = new Map();
-    for (const { name, node } of query.captures(
-      parser.parse(source).rootNode,
-    )) {
+    const { rootNode } = parser.parse(source);
+    for (const { node } of query.captures(rootNode)) {
       if (node.childCount) {
         assert.ok(
           [
@@ -186,9 +192,69 @@ test("final captures follow token boundaries in complete and incomplete calls", 
         );
       }
       assert.ok(node.endIndex > node.startIndex);
-      captures.set(node.startIndex, [name, node.text]);
     }
-    assert.deepEqual([...captures.values()], expected);
+    assert.deepEqual(finalCaptures(rootNode), expected);
+  }
+});
+
+test("a block command is a keyword only where it opens, divides or closes its block", () => {
+  const source =
+    "foreach(x)\nendforeach()\nWHILE(x)\nendwhile()\n" +
+    "function(f)\nendfunction()\nmacro(m)\nendmacro()\n" +
+    "block()\nendblock()\n" +
+    "if(x)\nelseif(y)\nelse()\nelse()\nendif()\nendif()";
+  const { rootNode } = createParser().parse(source);
+  assert.deepEqual(
+    finalCaptures(rootNode).filter(([name]) =>
+      /^(function|keyword)/.test(name),
+    ),
+    [
+      ["keyword.repeat", "foreach"],
+      ["keyword.repeat", "endforeach"],
+      ["keyword.repeat", "WHILE"],
+      ["keyword.repeat", "endwhile"],
+      ["keyword.function", "function"],
+      ["keyword.function", "endfunction"],
+      ["keyword.function", "macro"],
+      ["keyword.function", "endmacro"],
+      ["keyword", "block"],
+      ["keyword", "endblock"],
+      ["keyword.conditional", "if"],
+      ["keyword.conditional", "elseif"],
+      ["keyword.conditional", "else"],
+      ["function.call", "else"],
+      ["keyword.conditional", "endif"],
+      ["function.call", "endif"],
+    ],
+  );
+});
+
+test("removing a delimiter and putting it back keeps the captures of a fresh parse", () => {
+  const parser = createParser();
+  const source = 'if(NOT "\x24{x}")\np([[y]]) # z\nendif()';
+  for (const delimiter of ["(", '"', "{", "}", ")"]) {
+    const start = source.indexOf(delimiter);
+    const end = start + delimiter.length;
+    let tree = parser.parse(source);
+    for (const { next, oldEnd, newEnd } of [
+      { next: source.replace(delimiter, ""), oldEnd: end, newEnd: start },
+      { next: source, oldEnd: start, newEnd: end },
+    ]) {
+      tree.edit({
+        startIndex: start,
+        oldEndIndex: oldEnd,
+        newEndIndex: newEnd,
+        startPosition: { row: 0, column: start },
+        oldEndPosition: { row: 0, column: oldEnd },
+        newEndPosition: { row: 0, column: newEnd },
+      });
+      tree = parser.parse(next, tree);
+      assert.deepEqual(
+        finalCaptures(tree.rootNode),
+        finalCaptures(parser.parse(next).rootNode),
+        next,
+      );
+    }
   }
 });
 
