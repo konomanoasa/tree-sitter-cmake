@@ -1,5 +1,5 @@
 NAME := tree-sitter-cmake
-VERSION := 0.7.1
+VERSION := 0.7.2
 DESCRIPTION := Tree-sitter grammar for CMake.
 HOMEPAGE_URL := https://github.com/konomanoasa/tree-sitter-cmake
 
